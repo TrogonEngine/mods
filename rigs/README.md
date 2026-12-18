@@ -25,6 +25,8 @@ at three points in the animation, without a renderer.
   intermediate keys with turns shorter than 180 degrees.
 - An `appearance` specifies `rig`, `mesh` (asset GUID), optional `red`,
   `green`, `blue` multipliers (0–1, default white) and optional `attachments`.
+  For a deforming body, set `skin` to the GUID of a [baked model](SKIN.md)
+  containing the joint binding and vertex weights.
   Each `attachment` has a unique `slot` within the preset, a `joint`, a
   `mesh` GUID and a local transform. Slots use 1–64 bytes. Use one preset
   for several characters and override individual slots in the host.
@@ -50,15 +52,18 @@ if err != nil {
 
 An empty attachment ID clears a slot. Use `lib.Sample` for preset equipment.
 Apply the character world transform to each rigid `p.Attachments[i].Model`.
-For a skinned mesh, use `p.Skin` (model × inverse bind) with vertex weights
-indexed by `p.Joints`. Matrices use column-major storage, so an adapter
-using mathgl can convert with `mgl32.Mat4(p.Skin[i])`. Verify the decoded
-mesh type, hierarchy, bind pose, weights and joint mapping in the game.
-Asset ownership checks alone cannot guarantee that a mesh fits a skeleton.
+For continuous playback, create one [Player](PLAYER.md) per character.
+Use `Play` to blend motions and `Step` to advance the pose. Attachments
+and the weighted body share the same animated joints.
+
+Use [CheckSkin and LoadSkin](SKIN.md) to validate the winning assets and
+map joint indices to the baked mesh. After scene extraction, `Skin.Apply`
+writes one shared palette for all of the character's submeshes. A custom
+renderer can use `p.Skin` (model × inverse bind) directly if the vertex
+weights index `p.Joints` in the same order. Matrices are column-major.
 
 For Trogon Animation graphs or retargeting, `lib.Skeleton(rigID)` returns
 bind transforms, parent indices and inverse bind matrices. Supply parents
 before children when targeting that runtime, or remap indices before
-building its joints. This sampler leaves blending, retargeting, IK,
-vertex deformation and physics to the host. It stores no playthrough
-state. Save the selected IDs, equipment overrides and clock in the game.
+building its joints. The game owns retargeting, IK, physics and save data.
+Save the selected IDs, equipment overrides and clock in the game.

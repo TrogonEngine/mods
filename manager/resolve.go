@@ -231,5 +231,24 @@ func (m *Manager) mount(c *candidate, root *os.Root, o Options, remaining int, i
 			return mounted{}, nil, fmt.Errorf("records.json: %w", err)
 		}
 	}
+	// Include the proposed pack without publishing it. A pack-only override
+	// can invalidate a binding even when no record has changed.
+	if !installing && o.ValidateAssets != nil && (c.content != "" || a.reader != nil) {
+		read := func(id assets.GUID) ([]byte, bool, error) {
+			if a.reader != nil {
+				if _, present := a.reader.EntrySize(id); present {
+					data, err := a.reader.Read(id)
+					return data, true, err
+				}
+			}
+			return m.Read(id)
+		}
+		if err := o.ValidateAssets(catalog, read); err != nil {
+			if a.file != nil {
+				a.file.Close()
+			}
+			return mounted{}, nil, fmt.Errorf("asset validation: %w", err)
+		}
+	}
 	return a, catalog, nil
 }

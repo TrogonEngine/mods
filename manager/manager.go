@@ -43,6 +43,10 @@ type PackOpener func(r io.ReaderAt, size int64, maxEntries int, maxEntryBytes in
 const maxEntries = 1 << 20
 const maxPackBytes = 4 << 30
 
+// AssetReader resolves bytes in load order. A corrupt winning entry reports
+// found=true with an error. The caller supplies any fallback for built-ins.
+type AssetReader func(assets.GUID) (data []byte, found bool, err error)
+
 // Options describes the game's mod directory and available gameplay hooks.
 type Options struct {
 	// BuildID identifies the game's simulation, map and base assets for
@@ -52,12 +56,17 @@ type Options struct {
 	// each resolved record batch. A failure rejects that whole mod. It must
 	// be deterministic and side-effect free, including during verification.
 	ValidateContent func(*records.Catalog) error
-	Content         *records.Definition // base records and fields the game exposes
-	Actions         scripting.Actions   // explicit, game-defined action requests
-	OpenPack        PackOpener          // nil accepts script-only mods
-	Dir             string              // empty selects mods beside the executable
-	API             scripting.API       // nil accepts only asset packs
-	MaxEntryBytes   int64               // zero selects the standard asset limit
+	// ValidateAssets checks the effective records against the winning pack
+	// bytes before each content or pack mount commits. Only inspect the
+	// assets required by the host. Do not retain the reader after return.
+	// Resolution runs this check once dependencies are present.
+	ValidateAssets func(*records.Catalog, AssetReader) error
+	Content        *records.Definition // base records and fields the game exposes
+	Actions        scripting.Actions   // explicit, game-defined action requests
+	OpenPack       PackOpener          // nil accepts script-only mods
+	Dir            string              // empty selects mods beside the executable
+	API            scripting.API       // nil accepts only asset packs
+	MaxEntryBytes  int64               // zero selects the standard asset limit
 }
 
 // Directory resolves the same directory for the runtime and manager commands.

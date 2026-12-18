@@ -11,7 +11,7 @@ Build a mod manager into a game or run gameplay handlers in a headless simulatio
 | [actors](actors) | Multi-floor patrols, shifts, pursuit, collision grids and checkpoints |
 | [encounters](encounters) | Factions, combat, spells and timed status effects |
 | [skills](skills) | Experience, perk prerequisites and ranks |
-| [rigs](rigs) | Joint animation, skinning palettes and appearance presets |
+| [rigs](rigs) | Appearance presets, [motion blending](rigs/PLAYER.md) and [skinned meshes](rigs/SKIN.md) |
 | [distribution](distribution) | Optional signed releases and explicit HTTPS downloads |
 | [poses](poses) | Keyframes for placed scenery |
 | [timers](timers) | Delayed and repeating events |

@@ -46,7 +46,7 @@ func Schema() records.Schema {
 		"channel":    {"joint": ref("joint"), "keys": list("bone_key"), "step": flag},
 		"motion":     {"rig": ref("rig"), "channels": list("channel"), "loop": flag},
 		"attachment": local(records.Kind{"slot": {Type: records.Text}, "mesh": mesh, "joint": ref("joint")}),
-		"appearance": {"rig": ref("rig"), "mesh": mesh, "attachments": {Type: records.Refs, Target: "attachment", Optional: true},
+		"appearance": {"rig": ref("rig"), "mesh": mesh, "skin": {Type: records.Asset, Optional: true}, "attachments": {Type: records.Refs, Target: "attachment", Optional: true},
 			"red": tint, "green": tint, "blue": tint},
 	}
 }
@@ -83,6 +83,7 @@ type part struct {
 type appearance struct {
 	rig   *skeleton
 	mesh  string
+	skin  string
 	color [3]float32
 	slots map[string]part
 }
@@ -168,7 +169,7 @@ func compile(c *records.Catalog) (*Library, error) {
 		l.parts[e.ID] = part{e.ID, slot, text(e, "mesh"), text(e, "joint"), local(e)}
 	}
 	for _, e := range groups["appearance"] {
-		look := appearance{rig: rigs[text(e, "rig")], mesh: text(e, "mesh"), slots: map[string]part{}}
+		look := appearance{rig: rigs[text(e, "rig")], mesh: text(e, "mesh"), skin: text(e, "skin"), slots: map[string]part{}}
 		if look.rig == nil {
 			return nil, fmt.Errorf("rigs: %s needs a rig", e.ID)
 		}

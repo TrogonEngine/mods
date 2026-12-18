@@ -232,6 +232,7 @@ can also be integrated independently. Start with these guides.
 | Build skill trees with prerequisites and ranks | [Skills](skills/README.md) |
 | Set up finite shops with variable prices | [Markets](quests/MARKET.md) |
 | Add a skeleton, appearance or animated attachment | [Rigs](rigs/README.md) |
+| Bind a weighted character mesh and blend movements | [Skins](rigs/SKIN.md) and [playback](rigs/PLAYER.md) |
 | Sign and install a bundle over HTTPS | [Distribution](distribution/README.md) |
 | Define spells, effects, factions, health, damage or defense | [Encounters](encounters/README.md) |
 | Cross floors, work shifts, chase a target or avoid walls | [Navigation and schedules](actors/README.md) |

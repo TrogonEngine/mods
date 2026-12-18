@@ -20,11 +20,21 @@ import (
 func Schema() records.Schema {
 	text := records.Field{Type: records.Text}
 	coord := records.Field{Type: records.Number, Min: -1000000, Max: 1000000}
+	ref := func(target string) records.Field {
+		return records.Field{Type: records.Ref, Target: target, Optional: true}
+	}
+	flag := records.Field{Type: records.Flag, Optional: true}
 	return records.Schema{
 		"location": {"name": text, "x": coord, "y": coord, "z": coord, "radius": {Type: records.Number, Min: 0.1, Max: 1000}},
-		"npc":      {"name": text, "greeting": text, "thanks": text, "home": {Type: records.Ref, Target: "location"}},
+		"npc":      {"name": text, "greeting": text, "thanks": text, "home": {Type: records.Ref, Target: "location"}, "dialogue": ref("dialogue")},
 		"item":     {"name": text, "value": {Type: records.Number, Max: 1000000}},
-		"quest":    {"title": text, "giver": {Type: records.Ref, Target: "npc"}, "route": {Type: records.Refs, Target: "location"}, "reward": {Type: records.Ref, Target: "item"}},
+		"quest":    {"title": text, "giver": {Type: records.Ref, Target: "npc"}, "route": {Type: records.Refs, Target: "location"}, "reward": {Type: records.Ref, Target: "item"}, "manual": flag},
+		"dialogue": {"line": text, "choices": {Type: records.Refs, Target: "choice", Optional: true}},
+		"choice": {
+			"text": text, "next": ref("dialogue"), "once": flag,
+			"requires": ref("item"), "take": ref("item"), "give": ref("item"),
+			"completed": ref("quest"), "start": ref("quest"),
+		},
 	}
 }
 
@@ -53,31 +63,53 @@ type Progress struct {
 }
 
 type Journal struct {
-	session   *manager.Session
-	locations []Location
-	npcs      []NPC
-	items     map[string]Item
-	quests    []Quest
-	stages    map[string]int
-	inventory map[string]int
+	session    *manager.Session
+	locations  []Location
+	npcs       []NPC
+	items      map[string]Item
+	quests     []Quest
+	questIndex map[string]int
+	manual     map[string]bool
+	stages     map[string]int
+	inventory  map[string]int
+	dialogues  conversations
 }
 
 // New creates independent quest, inventory and script state. No gameplay
 // event is dispatched until the host starts or restores the playthrough.
 func New(m *manager.Manager) (*Journal, error) {
-	catalog := m.Records()
+	j, err := compile(m.Records())
+	if err != nil {
+		return nil, err
+	}
+	j.session = m.NewSession()
+	return j, nil
+}
+
+// Validate can be used as manager.Options.ValidateContent to catch invalid
+// conversations before a mod becomes active.
+func Validate(catalog *records.Catalog) error {
+	_, err := compile(catalog)
+	return err
+}
+
+func compile(catalog *records.Catalog) (*Journal, error) {
 	if catalog == nil {
 		return nil, errors.New("missing quest schema")
 	}
 	schema := catalog.Schema()
-	for kind, fields := range Schema() {
-		for k, f := range fields {
-			if schema[kind][k] != f {
+	required := Schema()
+	for _, kind := range slices.Sorted(maps.Keys(required)) {
+		for _, k := range slices.Sorted(maps.Keys(required[kind])) {
+			if schema[kind][k] != required[kind][k] {
 				return nil, fmt.Errorf("unexpected quest field %s.%s", kind, k)
 			}
 		}
 	}
-	j := &Journal{session: m.NewSession(), items: map[string]Item{}, stages: map[string]int{}, inventory: map[string]int{}}
+	j := &Journal{
+		items: map[string]Item{}, stages: map[string]int{}, inventory: map[string]int{},
+		questIndex: map[string]int{}, manual: map[string]bool{}, dialogues: newConversations(),
+	}
 	for _, e := range catalog.List("") {
 		v := e.Fields
 		switch e.Kind {
@@ -85,9 +117,32 @@ func New(m *manager.Manager) (*Journal, error) {
 			j.locations = append(j.locations, Location{e.ID, v["name"].(string), v["x"].(float64), v["y"].(float64), v["z"].(float64), v["radius"].(float64)})
 		case "npc":
 			j.npcs = append(j.npcs, NPC{e.ID, v["name"].(string), v["home"].(string), v["greeting"].(string), v["thanks"].(string)})
+			if id, ok := v["dialogue"].(string); ok {
+				j.dialogues.roots[e.ID] = id
+			}
+		case "dialogue":
+			choices, _ := v["choices"].([]string)
+			seen := map[string]bool{}
+			for _, id := range choices {
+				if seen[id] {
+					return nil, fmt.Errorf("%s: repeated choice %q", e.ID, id)
+				}
+				seen[id] = true
+			}
+			j.dialogues.nodes[e.ID] = node{line: v["line"].(string), choices: choices}
+		case "choice":
+			c := readChoice(e)
+			if c.Start != "" && c.Completed == c.Start {
+				return nil, fmt.Errorf("%s: cannot both require and start quest %q", e.ID, c.Start)
+			}
+			j.dialogues.choices[e.ID] = c
 		case "item":
 			j.items[e.ID] = Item{e.ID, v["name"].(string), v["value"].(float64)}
 		case "quest":
+			j.questIndex[e.ID] = len(j.quests)
+			if v["manual"] == true {
+				j.manual[e.ID] = true
+			}
 			j.quests = append(j.quests, Quest{e.ID, v["title"].(string), v["giver"].(string), v["reward"].(string), v["route"].([]string)})
 		}
 	}
@@ -120,26 +175,26 @@ func (j *Journal) Give(id string, n int) error {
 }
 
 func (j *Journal) Status(id string) (Progress, bool) {
-	for _, q := range j.quests {
-		if q.ID != id {
-			continue
-		}
-		stage := j.stages[id]
-		p := Progress{Started: stage > 0, Complete: stage == len(q.Route)+2, Visited: max(0, min(stage-1, len(q.Route)))}
-		switch {
-		case p.Complete:
-		case stage == 0 || stage > len(q.Route):
-			p.Next = q.Giver
-		default:
-			p.Next = q.Route[stage-1]
-		}
-		return p, true
+	i, ok := j.questIndex[id]
+	if !ok {
+		return Progress{}, false
 	}
-	return Progress{}, false
+	q := j.quests[i]
+	stage := j.stages[id]
+	p := Progress{Started: stage > 0, Complete: stage == len(q.Route)+2, Visited: max(0, min(stage-1, len(q.Route)))}
+	switch {
+	case p.Complete:
+	case stage == 0 || stage > len(q.Route):
+		p.Next = q.Giver
+	default:
+		p.Next = q.Route[stage-1]
+	}
+	return p, true
 }
 
-// Talk starts offered quests on first contact and turns in finished routes
-// on a later contact. The game can display the line and handle completion IDs.
+// Talk starts automatic quests on first contact and turns in finished routes
+// on a later contact. Manual quests start through Choose. Talk never advances
+// a dialogue branch.
 func (j *Journal) Talk(id string) (line string, completed []string, err error) {
 	for _, n := range j.npcs {
 		if n.ID != id {
@@ -152,7 +207,9 @@ func (j *Journal) Talk(id string) (line string, completed []string, err error) {
 			}
 			switch j.stages[q.ID] {
 			case 0:
-				j.stages[q.ID] = 1
+				if !j.manual[q.ID] {
+					j.stages[q.ID] = 1
+				}
 			case len(q.Route) + 1:
 				if e := j.Give(q.Reward, 1); e != nil {
 					err = errors.Join(err, e)
@@ -182,9 +239,11 @@ func (j *Journal) Visit(id string) []string {
 }
 
 type save struct {
-	Mods      json.RawMessage `json:"mods"`
-	Stages    map[string]int  `json:"stages"`
-	Inventory map[string]int  `json:"inventory"`
+	Mods      json.RawMessage   `json:"mods"`
+	Stages    map[string]int    `json:"stages"`
+	Inventory map[string]int    `json:"inventory"`
+	Cursors   map[string]string `json:"cursors"`
+	Used      map[string]bool   `json:"used"`
 }
 
 // Save embeds the script snapshot and content fingerprint alongside quest data.
@@ -193,7 +252,10 @@ func (j *Journal) Save() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(save{state, j.stages, j.inventory})
+	return json.Marshal(save{
+		Mods: state, Stages: j.stages, Inventory: j.inventory,
+		Cursors: j.dialogues.cursors, Used: j.dialogues.used,
+	})
 }
 
 // Restore validates every ID, count and stage before changing any live state.
@@ -205,39 +267,50 @@ func (j *Journal) Restore(data []byte) error {
 	if err := jsonv2.Unmarshal(data, &s, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return err
 	}
-	if s.Stages == nil || s.Inventory == nil {
+	if s.Stages == nil || s.Inventory == nil || s.Cursors == nil || s.Used == nil {
 		return errors.New("missing journal data")
 	}
-	limits := make(map[string]int, len(j.quests))
-	for _, q := range j.quests {
-		limits[q.ID] = len(q.Route) + 2
-	}
-	for id, v := range s.Stages {
-		if v < 1 || v > limits[id] {
+	for _, id := range slices.Sorted(maps.Keys(s.Stages)) {
+		i, ok := j.questIndex[id]
+		if !ok || s.Stages[id] < 1 || s.Stages[id] > len(j.quests[i].Route)+2 {
 			return fmt.Errorf("invalid stage of %q", id)
 		}
 	}
-	for id, n := range s.Inventory {
-		if _, ok := j.items[id]; !ok || n < 1 || n > maxStack {
+	for _, id := range slices.Sorted(maps.Keys(s.Inventory)) {
+		if _, ok := j.items[id]; !ok || s.Inventory[id] < 1 || s.Inventory[id] > maxStack {
 			return fmt.Errorf("invalid inventory entry %q", id)
 		}
+	}
+	if err := j.validateDialogue(s); err != nil {
+		return err
 	}
 	if err := j.session.Restore(s.Mods); err != nil {
 		return err
 	}
 	j.inventory, j.stages = s.Inventory, s.Stages
+	j.dialogues.cursors, j.dialogues.used = s.Cursors, s.Used
 	return nil
 }
 
-// HashState adds the journal, inventory and script variables to a world hash.
+// HashState adds quest, inventory, dialogue and script state to a world hash.
 func (j *Journal) HashState(h *core.StateHasher) {
 	j.session.HashState(h)
 	for _, q := range j.quests {
 		h.String(q.ID)
 		h.Int64(int64(j.stages[q.ID]))
 	}
+	h.Int64(int64(len(j.inventory)))
 	for _, id := range slices.Sorted(maps.Keys(j.inventory)) {
 		h.String(id)
 		h.Int64(int64(j.inventory[id]))
+	}
+	h.Int64(int64(len(j.dialogues.cursors)))
+	for _, npc := range slices.Sorted(maps.Keys(j.dialogues.cursors)) {
+		h.String(npc)
+		h.String(j.dialogues.cursors[npc])
+	}
+	h.Int64(int64(len(j.dialogues.used)))
+	for _, id := range slices.Sorted(maps.Keys(j.dialogues.used)) {
+		h.String(id)
 	}
 }

@@ -22,6 +22,7 @@ const (
 	maxChanges    = 4096
 	maxRecords    = 32768
 	maxFields     = 64
+	maxRefs       = 256
 	maxTotalBytes = 32 << 20
 )
 
@@ -49,10 +50,12 @@ type Schema map[string]Kind
 
 // A Record defines an object in its author's namespace, or supplies
 // partial changes to an existing object in base or a required mod.
+// Extends copies a previous record's fields into a new ID before overrides.
 type Record struct {
-	ID     string         `json:"id"`
-	Kind   string         `json:"kind"`
-	Fields map[string]any `json:"fields"`
+	ID      string         `json:"id"`
+	Kind    string         `json:"kind"`
+	Extends string         `json:"extends,omitempty"`
+	Fields  map[string]any `json:"fields"`
 }
 
 type Definition struct {
@@ -110,7 +113,7 @@ func New(d Definition) (*Catalog, error) {
 		}
 		c.schema[kind] = maps.Clone(fields)
 	}
-	base, err := c.apply(Game, nil, d.Base, false)
+	base, err := c.apply(Game, nil, d.Base, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -183,16 +186,15 @@ func (c *Catalog) Apply(owner string, requires []string, data []byte, installing
 	if len(file.Records) == 0 || len(file.Records) > maxChanges {
 		return nil, 0, fmt.Errorf("expected 1 to %d records", maxChanges)
 	}
-	next, err := c.apply(owner, requires, file.Records, installing)
+	next, err := c.apply(owner, requires, file.Records, installing, len(data))
 	if err != nil {
 		return nil, 0, err
 	}
-	next.bytes += len(data)
 	return next, len(file.Records), nil
 }
 
-func (c *Catalog) apply(owner string, requires []string, changes []Record, installing bool) (*Catalog, error) {
-	next := &Catalog{schema: c.schema, entries: maps.Clone(c.entries), bytes: c.bytes, builtins: c.builtins}
+func (c *Catalog) apply(owner string, requires []string, changes []Record, installing bool, size int) (*Catalog, error) {
+	next := &Catalog{schema: c.schema, entries: maps.Clone(c.entries), bytes: c.bytes + size, builtins: c.builtins}
 	seen := make(map[string]bool)
 	allowed := func(id string) (string, error) {
 		ns, name, ok := strings.Cut(id, ":")
@@ -232,17 +234,49 @@ func (c *Catalog) apply(owner string, requires []string, changes []Record, insta
 		return nil, errors.New("record limit reached")
 	}
 	for _, r := range changes {
-		if len(r.Fields) == 0 || len(r.Fields) > maxFields {
+		if (len(r.Fields) == 0 && r.Extends == "") || len(r.Fields) > maxFields {
 			return nil, fmt.Errorf("%s: invalid field count", r.ID)
 		}
 		e, _ := next.Get(r.ID)
+		patch := !strings.HasPrefix(r.ID, owner+":")
+		previous := e.Fields
+		partial := false
+		if r.Extends != "" {
+			ns, err := allowed(r.Extends)
+			if err != nil {
+				return nil, fmt.Errorf("%s: extends: %w", r.ID, err)
+			}
+			if patch || ns == owner {
+				return nil, fmt.Errorf("%s: extends requires a new ID and a parent from a previous mod or game", r.ID)
+			}
+			// Always use the snapshot before this batch, even if the mod
+			// also patches its parent. This rules out inheritance cycles.
+			parent, exists := c.entries[r.Extends]
+			partial = !exists && installing && ns != Game
+			// A patch in this batch can declare the parent's kind even
+			// if that parent is unavailable at installation time.
+			declared, known := next.entries[r.Extends]
+			if (!exists && !partial) || (known && declared.Kind != r.Kind) {
+				return nil, fmt.Errorf("%s: expected %s parent, got %q", r.ID, r.Kind, r.Extends)
+			}
+			if exists {
+				budget := min(MaxBytes-(next.bytes-c.bytes), maxTotalBytes-next.bytes)
+				charge, err := r.inherit(parent, budget)
+				if err != nil {
+					return nil, err
+				}
+				next.bytes += charge
+				previous = parent.Fields
+			}
+			e.Extends = r.Extends
+		}
 		fields := c.schema[r.Kind]
 		for _, k := range slices.Sorted(maps.Keys(r.Fields)) {
 			f, ok := fields[k]
 			if !ok {
 				return nil, fmt.Errorf("%s: unknown field %q", r.ID, k)
 			}
-			v, err := f.normalize(r.Fields[k], func(ref string) error {
+			check := func(ref string) error {
 				ns, err := allowed(ref)
 				if err != nil {
 					return err
@@ -255,7 +289,19 @@ func (c *Catalog) apply(owner string, requires []string, changes []Record, insta
 					return fmt.Errorf("expected %s reference, got %q", f.Target, ref)
 				}
 				return nil
-			})
+			}
+			var v any
+			var err error
+			if edits, ok := r.Fields[k].(map[string]any); ok && (patch || r.Extends != "") && f.Type == Refs {
+				old, _ := previous[k].([]string)
+				v, err = editRefs(old, edits, check)
+				if err == nil && !patch {
+					// A new record owns every retained reference too.
+					v, err = f.normalize(v, check)
+				}
+			} else {
+				v, err = f.normalize(r.Fields[k], check)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("%s.%s: %w", r.ID, k, err)
 			}
@@ -265,7 +311,7 @@ func (c *Catalog) apply(owner string, requires []string, changes []Record, insta
 			e.Fields[k] = v
 			e.Sources[k] = append(e.Sources[k], owner)
 		}
-		if strings.HasPrefix(r.ID, owner+":") {
+		if !patch && !partial {
 			for _, k := range slices.Sorted(maps.Keys(fields)) {
 				if _, ok := e.Fields[k]; !ok && !fields[k].Optional {
 					return nil, fmt.Errorf("%s: missing field %q", r.ID, k)
@@ -275,6 +321,22 @@ func (c *Catalog) apply(owner string, requires []string, changes []Record, insta
 		next.entries[r.ID] = e
 	}
 	return next, nil
+}
+
+// Charge each copy against both limits to bound the expansion of short
+// records into many long lists. Field normalization detaches list storage.
+func (r *Record) inherit(parent Entry, budget int) (int, error) {
+	data, err := json.Marshal(parent.Fields)
+	if err != nil {
+		return 0, err
+	}
+	if len(data) > budget {
+		return 0, fmt.Errorf("%s: inherited record data exceeds budget", r.ID)
+	}
+	merged := maps.Clone(parent.Fields)
+	maps.Copy(merged, r.Fields)
+	r.Fields = merged
+	return len(data), nil
 }
 
 func (f Field) normalize(value any, check func(string) error) (any, error) {
@@ -308,32 +370,91 @@ func (f Field) normalize(value any, check func(string) error) (any, error) {
 			return s, check(s)
 		}
 	case Refs:
-		result := []string{}
-		switch list := value.(type) {
-		case []string:
-			result = append(result, list...)
-		case []any:
-			for _, item := range list {
-				id, ok := item.(string)
-				if !ok {
-					return nil, errors.New("expected reference list")
-				}
-				result = append(result, id)
-			}
-		default:
-			return nil, errors.New("expected reference list")
-		}
-		if len(result) > 256 {
-			return nil, errors.New("too many references")
-		}
-		for _, id := range result {
-			if err := check(id); err != nil {
-				return nil, err
-			}
-		}
-		return result, nil
+		return references(value, check)
 	}
 	return nil, fmt.Errorf("expected %s", f.Type)
+}
+
+func references(value any, check func(string) error) ([]string, error) {
+	var result []string
+	switch list := value.(type) {
+	case []string:
+		if len(list) > maxRefs {
+			return nil, errors.New("too many references")
+		}
+		result = append([]string{}, list...)
+	case []any:
+		if len(list) > maxRefs {
+			return nil, errors.New("too many references")
+		}
+		result = make([]string, 0, len(list))
+		for _, item := range list {
+			id, ok := item.(string)
+			if !ok {
+				return nil, errors.New("expected reference list")
+			}
+			result = append(result, id)
+		}
+	default:
+		return nil, errors.New("expected reference list")
+	}
+	for _, id := range result {
+		if err := check(id); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// Validate only the IDs named by this edit. An earlier mod may have added
+// references from its own namespace that the current mod need not depend on.
+func editRefs(old []string, edits map[string]any, check func(string) error) ([]string, error) {
+	for op := range edits {
+		if op != "remove" && op != "add" {
+			return nil, errors.New("expected only remove and add in reference edit")
+		}
+	}
+	operations := make(map[string]string)
+	var add []string
+	for _, op := range []string{"remove", "add"} {
+		input, ok := edits[op]
+		if !ok {
+			continue
+		}
+		ids, err := references(input, check)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		for _, id := range ids {
+			if operations[id] != "" {
+				return nil, fmt.Errorf("repeated reference %q in edit", id)
+			}
+			operations[id] = op
+		}
+		if op == "add" {
+			add = ids
+		}
+	}
+	if len(operations) == 0 {
+		return nil, errors.New("empty reference edit")
+	}
+	// Preserve retained duplicates (e.g. a quest revisiting the same room).
+	result := make([]string, 0, len(old)+len(add))
+	for _, id := range old {
+		if operations[id] != "remove" {
+			result = append(result, id)
+			delete(operations, id) // already present, no need to append
+		}
+	}
+	for _, id := range add {
+		if operations[id] == "add" {
+			result = append(result, id)
+		}
+	}
+	if len(result) > maxRefs {
+		return nil, errors.New("too many references")
+	}
+	return result, nil
 }
 
 // CheckAssets checks only the asset references written by the latest batch.

@@ -8,10 +8,11 @@ Build a mod manager into a game or run gameplay handlers in a headless simulatio
 | --- | --- |
 | [records](records) | Typed content, stable IDs, field-level patches and contributor history |
 | [placements](placements) | Stable world cells, model references and object transforms |
-| [quests](quests) | Optional locations, NPC dialogue, route objectives, rewards and inventory |
+| [actors](actors) | Multi-agent patrols, pathfinding, crowd avoidance and checkpoints |
+| [quests](quests) | Locations, branching conversations, manual quests, trades and rewards |
 | [runtime](runtime) | Trogon plugin lifecycle and manager resource |
 | [manager](manager) | Discovery, ordering, asset lookup, profiles, save state, conflict reporting and CLI |
-| [scripting](scripting) | Bounded gameplay handlers, private variables and game-defined actions |
+| [scripting](scripting) | Gameplay handlers, local variables, numeric helpers and game-defined actions |
 | [menu](menu) | F1 overlay, keyboard and mouse, preferences for the next launch |
 
 Run the standalone tests from this checkout.
@@ -45,7 +46,7 @@ no decoder is rejected as a unit.
   plugin. The F1 overlay saves keyboard and mouse changes for the next launch.
   Provide the same options to the CLI via `options.Command(os.Stdout, args...)`,
   where args starts with `list`, `install`, `verify`, `enable`, `disable`, `order`,
-  `reset`, `profile`, `schema`, `records`, `conflicts` or `fingerprint`. The starter game shows the full integration.
+  `reset`, `profile`, `schema`, `records`, `refs`, `conflicts` or `fingerprint`. The starter game shows the full integration.
 - **Fixed content.** Set `assets.Config.DisableMods` and omit the explicit mod
   and menu plugins. For multiplayer and replays compare `Manager.Fingerprint()` and your own game build and content IDs before play. The host handles the handshake.
 
@@ -148,7 +149,8 @@ the simulation hash with `Session.HashState` or `Journal.HashState`.
 
 The interpreter accepts at most 16 KiB of source, 512 syntax nodes,
 32 nesting levels and 64 slots per event, including up to 16 private
-variables. Each handler may request at most 16 actions. Scripts cannot
+variables. [Pure numeric helpers](scripting/README.md) and locals share the
+same slot budget. Each handler may request at most 16 actions. Scripts cannot
 import packages, call arbitrary functions, loop, load native libraries,
 or access files or the network. A nil
 event API disables scripts. If a script fails to compile, its pack also

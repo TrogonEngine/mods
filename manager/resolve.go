@@ -143,6 +143,11 @@ func (m *Manager) mount(c *candidate, root *os.Root, o Options, remaining int, i
 			return a, nil, err
 		}
 		catalog, c.Records, err = catalog.Apply(c.ID, c.Requires, b, installing)
+		// An installation can precede its dependencies. Only resolved
+		// catalogs are complete enough for cross-record game rules.
+		if err == nil && !installing && o.ValidateContent != nil {
+			err = o.ValidateContent(catalog)
+		}
 		if err != nil {
 			return a, nil, fmt.Errorf("records.json: %w", err)
 		}

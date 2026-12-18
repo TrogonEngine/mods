@@ -45,12 +45,16 @@ const maxPackBytes = 4 << 30
 
 // Options describes the game's mod directory and available gameplay hooks.
 type Options struct {
-	Content       *records.Definition // base records and fields the game exposes
-	Actions       scripting.Actions   // explicit, game-defined action requests
-	OpenPack      PackOpener          // nil accepts script-only mods
-	Dir           string              // empty selects mods beside the executable
-	API           scripting.API       // nil accepts only asset packs
-	MaxEntryBytes int64               // zero selects the standard asset limit
+	// ValidateContent checks game-specific invariants on the base and after
+	// each resolved record batch. A failure rejects that whole mod. It must
+	// be deterministic and side-effect free, including during verification.
+	ValidateContent func(*records.Catalog) error
+	Content         *records.Definition // base records and fields the game exposes
+	Actions         scripting.Actions   // explicit, game-defined action requests
+	OpenPack        PackOpener          // nil accepts script-only mods
+	Dir             string              // empty selects mods beside the executable
+	API             scripting.API       // nil accepts only asset packs
+	MaxEntryBytes   int64               // zero selects the standard asset limit
 }
 
 // Directory resolves the same directory for the runtime and manager commands.
@@ -196,6 +200,9 @@ func Base(o Options) (*Manager, error) {
 	var err error
 	if o.Content != nil {
 		m.catalog, err = records.New(*o.Content)
+		if err == nil && o.ValidateContent != nil {
+			err = o.ValidateContent(m.catalog)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("base records: %w", err)
 		}

@@ -12,13 +12,16 @@ In a generated game, run these commands from the executable directory.
 ./mygame mods schema
 ./mygame mods records
 ./mygame mods records @game:player
+./mygame mods refs courier:bell
 ./mygame mods conflicts
 ./mygame mods fingerprint
 ```
 
-The first four print JSON. The fingerprint is a hex string. `schema` lists
+The inspection commands print JSON. The fingerprint is a hex string. `schema` lists
 the game contract. `records` shows the effective fields and the ordered
-authors of each field. `conflicts` reports asset GUIDs and record fields
+authors of each field. With Courier installed, `refs courier:bell` shows
+incoming and outgoing typed links after overrides, including zero-based
+indices for lists. It excludes script literals and text. `conflicts` reports asset GUIDs and record fields
 written by multiple mods, with the last writer as winner. Changes to different
 fields on the same record coexist. A manifest's `conflicts` list instead
 declares pairs of incompatible mods. Only the first one can run.
@@ -55,8 +58,10 @@ own manifest, such as `{"id":"detour","requires":["trail"]}`, and this file.
 
 - IDs use `owner:name`. The game owns `@game`. Each other part follows the
   manifest ID rules. A new record uses its own mod's namespace and supplies
-  every required field. Patches keep the original kind. A field is replaced
-  as a unit, including a reference list.
+  every required field. Patches keep the original kind. Arrays replace
+  reference lists. Use `{"add":["trail:ridge"]}` or `{"remove":["trail:ridge"]}`
+  to edit one without replacing earlier contributions. Use `extends` to
+  copy an existing record into a new ID. See [patch examples](records/README.md).
 - Declare each referenced or patched mod in `requires`. References within
   a file can point forward. Missing required mods, cycles, unknown fields,
   invalid types, duplicate records and unresolved references block the
@@ -86,8 +91,12 @@ o := manager.Options{
 plugin := modruntime.NewPlugin(o)
 ```
 
-The optional quest schema includes locations, NPCs with a home and two
-dialogue lines, items, and quests with a giver, an ordered route and a reward.
+The optional quest schema includes locations, NPCs with a home, branching
+[dialogue and trades](quests/README.md), items and ordered route quests.
+To move NPCs, merge [patrol fields](actors/README.md) into the NPC schema.
+Set `Options.ValidateContent` to check the base and every resolved record
+batch. A failed check blocks the mod and its dependents. Run `mods verify`
+after installation because the installer allows missing dependencies.
 Extend the schema with your own fields. For another genre, supply your own
 `records.Schema` and `Base` records. Supported types include numbers with inclusive bounds, text, booleans,
 asset GUIDs, typed references and lists of typed references.
@@ -182,7 +191,9 @@ Go function pointers.
 Without a journal, use `m.NewSession()` per world or character. Call
 `Dispatch` for an event without a subject. Pass all numeric fields every
 time. Variables declared with `var name = number` are private to a mod and
-session. Use `Session.State()` for a detached view.
+session. Use `Session.State()` for a detached view. A local declared with
+`:=` lasts for one block. [Script examples](scripting/README.md) cover
+numeric functions, limits and builtins.
 
 ## Save and reproduce a loadout
 

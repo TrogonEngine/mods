@@ -64,6 +64,24 @@ func number(e records.Entry, field string, fallback float64) float32 {
 	return float32(fallback)
 }
 
+// NewInstance resolves the same mesh and tint for a dynamic entity as for
+// a static placement. The host supplies the ID and adjusts the transform.
+func NewInstance(c *records.Catalog, id, modelID string) (Instance, error) {
+	model, ok := c.Get(modelID)
+	if !ok || model.Kind != "model" {
+		return Instance{}, fmt.Errorf("%s: missing model %q", id, modelID)
+	}
+	raw, _ := model.Fields["mesh"].(string)
+	mesh, err := assets.ParseGUID(raw)
+	if err != nil || mesh.IsZero() {
+		return Instance{}, fmt.Errorf("%s: invalid mesh for %q", id, modelID)
+	}
+	return Instance{
+		ID: id, Model: modelID, Mesh: mesh, Transform: world.IdentityTransform(),
+		Color: [4]float32{number(model, "red", 1), number(model, "green", 1), number(model, "blue", 1), 1},
+	}, nil
+}
+
 // Compile produces a detached, deterministically ordered snapshot. The host
 // can add fields to any of the three kinds and read them from the catalog.
 func Compile(c *records.Catalog) ([]Cell, error) {
@@ -97,14 +115,10 @@ func Compile(c *records.Catalog) ([]Cell, error) {
 			continue
 		}
 		modelID, _ := e.Fields["model"].(string)
-		model, _ := c.Get(modelID)
-		raw, _ := model.Fields["mesh"].(string)
-		mesh, err := assets.ParseGUID(raw)
+		item, err := NewInstance(c, e.ID, modelID)
 		if err != nil {
-			return nil, fmt.Errorf("%s: missing or invalid model %q", e.ID, modelID)
+			return nil, err
 		}
-		item := Instance{ID: e.ID, Model: modelID, Mesh: mesh, Transform: world.IdentityTransform()}
-		item.Color = [4]float32{number(model, "red", 1), number(model, "green", 1), number(model, "blue", 1), 1}
 		origin := origins[cell.ID]
 		for axis, k := range []string{"x", "y", "z"} {
 			item.Transform.Position[axis] = number(origin, k, 0) + number(e, k, 0)

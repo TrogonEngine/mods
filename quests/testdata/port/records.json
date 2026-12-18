@@ -1,0 +1,43 @@
+{
+  "records": [
+    {"id":"port:pier","kind":"location","fields":{"name":"Pier","x":0,"y":0,"z":0,"radius":1}},
+    {"id":"port:lantern","kind":"location","fields":{"name":"Signal light","x":8,"y":0,"z":0,"radius":1}},
+    {"id":"port:keeper","kind":"npc","fields":{
+      "name":"Ana","home":"port:pier","greeting":"Welcome.","thanks":"We saw the light.","dialogue":"port:offer"
+    }},
+    {"id":"port:guard","kind":"npc","fields":{
+      "name":"Ren","home":"port:lantern","greeting":"Morning.","thanks":"Good work.","dialogue":"port:watch"
+    }},
+    {"id":"port:coin","kind":"item","fields":{"name":"Coin","value":1}},
+    {"id":"port:pass","kind":"item","fields":{"name":"Harbour pass","value":2}},
+    {"id":"port:badge","kind":"item","fields":{"name":"Keeper's badge","value":8}},
+    {"id":"port:signal","kind":"quest","fields":{
+      "title":"Check the light","giver":"port:keeper","route":["port:lantern"],"reward":"port:badge","manual":true
+    }},
+    {"id":"port:offer","kind":"dialogue","fields":{
+      "line":"What brings you to the pier?",
+      "choices":["port:ask","port:trade","port:accept","port:claim","port:leave"]
+    }},
+    {"id":"port:watch","kind":"dialogue","fields":{
+      "line":"Keep an eye on the horizon.","choices":["port:ask","port:claim","port:leave"]
+    }},
+    {"id":"port:story","kind":"dialogue","fields":{
+      "line":"The signal is out. A harbour pass will get you to the lantern.","choices":["port:leave"]
+    }},
+    {"id":"port:ready","kind":"dialogue","fields":{
+      "line":"The light is east of here. Will you check it?","choices":["port:accept","port:back"]
+    }},
+    {"id":"port:ask","kind":"choice","fields":{"text":"Why is the pier so quiet?","next":"port:story"}},
+    {"id":"port:trade","kind":"choice","fields":{
+      "text":"Buy a pass for one coin.","take":"port:coin","give":"port:pass","once":true,"next":"port:ready"
+    }},
+    {"id":"port:accept","kind":"choice","fields":{
+      "text":"I'll check the light.","requires":"port:pass","start":"port:signal"
+    }},
+    {"id":"port:claim","kind":"choice","fields":{
+      "text":"Collect my deposit.","completed":"port:signal","give":"port:coin","once":true
+    }},
+    {"id":"port:back","kind":"choice","fields":{"text":"What else is there?","next":"port:offer"}},
+    {"id":"port:leave","kind":"choice","fields":{"text":"Goodbye."}}
+  ]
+}

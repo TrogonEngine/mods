@@ -37,7 +37,7 @@ func (o Options) Command(w io.Writer, args ...string) error {
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
-	const usage = "usage: mods list | verify | install PATH | enable ID... | disable ID... | order [ID...] | reset | records [ID] | schema | conflicts | fingerprint | profile list|save NAME|use NAME"
+	const usage = "usage: mods list | verify | install PATH | enable ID... | disable ID... | order [ID...] | reset | records [ID] | refs ID | schema | conflicts | fingerprint | profile list|save NAME|use NAME"
 	action, ids := args[0], args[1:]
 	switch action {
 	case "profile":
@@ -71,6 +71,10 @@ func (o Options) Command(w io.Writer, args ...string) error {
 	case "records":
 		if len(ids) > 1 {
 			return errors.New(usage)
+		}
+	case "refs":
+		if len(ids) != 1 || ids[0] == "" {
+			return errors.New("usage: mods refs ID")
 		}
 	case "install":
 		if len(ids) != 1 {
@@ -115,6 +119,12 @@ func (o Options) Command(w io.Writer, args ...string) error {
 			return fmt.Errorf("unknown record %q", ids[0])
 		}
 		return printJSON(w, entry)
+	case "refs":
+		report, err := m.References(ids[0])
+		if err != nil {
+			return err
+		}
+		return printJSON(w, report)
 	case "conflicts":
 		return printJSON(w, m.Overrides())
 	case "fingerprint":

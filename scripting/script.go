@@ -59,16 +59,27 @@ func (p *Program) Initial() Values {
 }
 
 type handler struct {
+	names  []string
+	fields []Field
+	run    statement
+	inputs int
+}
+
+// compiler resolves names and validates calls for one handler or pure helper.
+// Only event fields and private variables have entries in fields. Other
+// names denote the current function's parameters and block-scoped locals.
+type compiler struct {
 	names   []string
 	fields  []Field
-	run     statement
-	inputs  int
 	actions Actions
 	matches func(string, string) bool
+	helpers map[string]*helper
+	limits
 }
 
 type frame struct {
 	slots    [64]float64
+	base     int
 	subject  string
 	requests []Request
 	invalid  bool
@@ -151,8 +162,8 @@ func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 // MaxBytes bounds script source before parsing.
 const MaxBytes = 16 << 10
 
-// Compile accepts only the event names and fields declared in api.
-// Only syntax is parsed. Host calls, loops and imports are rejected.
+// Compile accepts pure numeric helpers and handlers for events declared in
+// api. Host calls, unbounded control flow and imports are rejected.
 func Compile(source []byte, api API) (*Program, error) {
 	return CompileActions(source, api, nil, nil)
 }
@@ -226,14 +237,21 @@ func CompileActions(source []byte, api API, actions Actions, matches func(string
 		}
 		initial[name] = sign * n
 	}
+	helpers, err := compileHelpers(file, api, actions, initial)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]handler{}
 	for _, d := range file.Decls {
 		if _, ok := d.(*ast.GenDecl); ok {
 			continue
 		}
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Type.TypeParams != nil || fn.Type.Params.NumFields() != 0 || fn.Type.Results != nil || fn.Body == nil {
-			return nil, errors.New("only func event() { ... } handlers are supported")
+		if ok && fn.Type.Results != nil {
+			continue // validated by compileHelpers
+		}
+		if !ok || fn.Recv != nil || fn.Type.TypeParams != nil || fn.Type.Params.NumFields() != 0 || fn.Body == nil {
+			return nil, errors.New("expected func event() { ... }")
 		}
 		event := fn.Name.Name
 		fields, ok := api[event]
@@ -243,7 +261,7 @@ func CompileActions(source []byte, api API, actions Actions, matches func(string
 		if _, exists := out[event]; exists {
 			return nil, fmt.Errorf("duplicate event %q", event)
 		}
-		h := handler{inputs: len(fields), actions: actions, matches: matches}
+		h := handler{inputs: len(fields)}
 		if len(fields)+len(initial) > len(frame{}.slots) {
 			return nil, fmt.Errorf("too many fields for %s", event)
 		}
@@ -262,11 +280,14 @@ func CompileActions(source []byte, api API, actions Actions, matches func(string
 			h.names = append(h.names, name)
 			h.fields = append(h.fields, Field{Min: -math.MaxFloat64, Max: math.MaxFloat64})
 		}
-		h.run, err = h.stmt(fn.Body)
+		c := compiler{
+			names: h.names, fields: h.fields, actions: actions, matches: matches,
+			helpers: helpers, limits: bodyLimits(fn.Body, len(h.names)),
+		}
+		h.run, err = c.stmt(fn.Body)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", event, err)
 		}
-		h.actions, h.matches = nil, nil
 		out[event] = h
 	}
 	if len(out) == 0 {
@@ -275,22 +296,29 @@ func CompileActions(source []byte, api API, actions Actions, matches func(string
 	return &Program{handlers: out, initial: initial, hasActions: len(actions) > 0}, nil
 }
 
-func (h *handler) stmt(s ast.Stmt) (statement, error) {
+func (h *compiler) sequence(list []ast.Stmt) (statement, error) {
+	var steps []statement
+	for _, child := range list {
+		step, err := h.stmt(child)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+	}
+	return func(f *frame) {
+		for _, step := range steps {
+			step(f)
+		}
+	}, nil
+}
+
+func (h *compiler) stmt(s ast.Stmt) (statement, error) {
 	switch s := s.(type) {
 	case *ast.BlockStmt:
-		var steps []statement
-		for _, child := range s.List {
-			step, err := h.stmt(child)
-			if err != nil {
-				return nil, err
-			}
-			steps = append(steps, step)
-		}
-		return func(f *frame) {
-			for _, step := range steps {
-				step(f)
-			}
-		}, nil
+		n := len(h.names)
+		run, err := h.sequence(s.List)
+		h.names = h.names[:n]
+		return run, err
 	case *ast.IfStmt:
 		if s.Init != nil {
 			break
@@ -352,7 +380,7 @@ func (h *handler) stmt(s ast.Stmt) (statement, error) {
 			f.requests = append(f.requests, Request{Name: name, Target: target, Value: value})
 		}, nil
 	case *ast.AssignStmt:
-		if s.Tok != token.ASSIGN || len(s.Lhs) != 1 || len(s.Rhs) != 1 {
+		if (s.Tok != token.ASSIGN && s.Tok != token.DEFINE) || len(s.Lhs) != 1 || len(s.Rhs) != 1 {
 			break
 		}
 		name, ok := s.Lhs[0].(*ast.Ident)
@@ -360,14 +388,30 @@ func (h *handler) stmt(s ast.Stmt) (statement, error) {
 			break
 		}
 		i := slices.Index(h.names, name.Name)
-		if i < 0 || h.fields[i].ReadOnly {
+		declare := s.Tok == token.DEFINE
+		if declare {
+			if i >= 0 || name.Name == "_" || len(name.Name) > 64 {
+				return nil, fmt.Errorf("invalid local or shadowed name %q", name.Name)
+			}
+			if len(h.names) == len(frame{}.slots) {
+				return nil, errors.New("local exceeds 64 slots")
+			}
+		} else if i < 0 || (i < len(h.fields) && h.fields[i].ReadOnly) {
 			return nil, fmt.Errorf("cannot write %q", name.Name)
 		}
-		field := h.fields[i]
 		rhs, err := h.expr(s.Rhs[0])
 		if err != nil {
 			return nil, err
 		}
+		if declare {
+			i = len(h.names)
+			h.names = append(h.names, name.Name)
+			h.slots = max(h.slots, len(h.names))
+		}
+		if i >= len(h.fields) {
+			return func(f *frame) { f.slots[f.base+i] = rhs(f) }, nil
+		}
+		field := h.fields[i]
 		return func(f *frame) { f.slots[i] = max(field.Min, min(field.Max, rhs(f))) }, nil
 	}
 	return nil, errors.New("expected an assignment, game action or if statement")
@@ -380,11 +424,17 @@ func truth(b bool) float64 {
 	return 0
 }
 
-func (h *handler) expr(e ast.Expr) (expression, error) {
+func (h *compiler) expr(e ast.Expr) (expression, error) {
 	switch e := e.(type) {
 	case *ast.CallExpr:
 		name, ok := e.Fun.(*ast.Ident)
-		if !ok || name.Name != "subject" || e.Ellipsis.IsValid() || len(e.Args) != 1 || h.matches == nil {
+		if !ok || e.Ellipsis.IsValid() {
+			break
+		}
+		if name.Name != "subject" {
+			return h.numericCall(name.Name, e.Args)
+		}
+		if len(e.Args) != 1 || h.matches == nil {
 			break
 		}
 		literal, ok := e.Args[0].(*ast.BasicLit)
@@ -412,7 +462,7 @@ func (h *handler) expr(e ast.Expr) (expression, error) {
 		if i < 0 {
 			return nil, fmt.Errorf("unknown field %q", e.Name)
 		}
-		return func(f *frame) float64 { return f.slots[i] }, nil
+		return func(f *frame) float64 { return f.slots[f.base+i] }, nil
 	case *ast.UnaryExpr:
 		x, err := h.expr(e.X)
 		if err != nil {

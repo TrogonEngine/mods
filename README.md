@@ -11,12 +11,13 @@ Build a mod manager into a game or run gameplay handlers in a headless simulatio
 | [actors](actors) | Multi-floor patrols, shifts, pursuit, collision grids and checkpoints |
 | [encounters](encounters) | Factions, combat, spells and timed status effects |
 | [skills](skills) | Experience, perk prerequisites and ranks |
+| [loot](loot) | Weighted item tables, guaranteed rewards and level requirements |
 | [rigs](rigs) | Appearance presets, [motion blending](rigs/PLAYER.md) and [skinned meshes](rigs/SKIN.md) |
 | [distribution](distribution) | Optional signed releases and explicit HTTPS downloads |
 | [poses](poses) | Keyframes for placed scenery |
 | [timers](timers) | Delayed and repeating events |
 | [extensions](extensions) | Game-owned schema, event and action registration |
-| [quests](quests) | Branching conversations, quests, dynamic merchant prices, crafting and equipment |
+| [quests](quests) | Branching conversations, quests, [storage and locks](quests/CONTAINERS.md), merchants, crafting and equipment |
 | [runtime](runtime) | Trogon plugin lifecycle and manager resource |
 | [manager](manager) | Discovery, ordering, asset lookup, profiles, save state, conflict reporting and CLI |
 | [scripting](scripting) | Gameplay handlers, local variables, numeric helpers and game-defined actions |

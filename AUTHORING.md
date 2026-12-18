@@ -231,6 +231,8 @@ can also be integrated independently. Start with these guides.
 |---|---|
 | Build skill trees with prerequisites and ranks | [Skills](skills/README.md) |
 | Set up finite shops with variable prices | [Markets](quests/MARKET.md) |
+| Roll weighted enemy drops or guarantee a quest item | [Loot tables](loot/README.md) |
+| Lock chests, deposit gear and refill empty containers | [Containers](quests/CONTAINERS.md) |
 | Add a skeleton, appearance or animated attachment | [Rigs](rigs/README.md) |
 | Bind a weighted character mesh and blend movements | [Skins](rigs/SKIN.md) and [playback](rigs/PLAYER.md) |
 | Sign and install a bundle over HTTPS | [Distribution](distribution/README.md) |
@@ -247,7 +249,8 @@ A save for these features includes each simulation's state. Verify the
 game build, base world, content and map before resuming. Load all chunks
 into temporary simulations and commit them together. The starter's
 `Game.SaveMods` and `Game.RestoreMods` do this for the journal, combat,
-patrols, progression, shops, spell effects, animation and the mod clock.
+patrols, progression, shops, containers, pending enemy drops, spell effects,
+animation and the mod clock.
 The starter's optional `-save FILE` also persists player position and beacon
 state. Choose a different file for each game build and loadout.
 

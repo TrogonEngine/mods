@@ -78,6 +78,7 @@ type Progress struct {
 }
 
 type Journal struct {
+	manager    *manager.Manager
 	session    *manager.Session
 	locations  []Location
 	npcs       []NPC
@@ -99,7 +100,7 @@ func New(m *manager.Manager) (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	j.session = m.NewSession()
+	j.manager, j.session = m, m.NewSession()
 	return j, nil
 }
 

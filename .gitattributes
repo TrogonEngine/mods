@@ -1,0 +1,40 @@
+# Line endings are LF in the repository and in every checkout, on every OS
+# (rule W12 of docs/guides/conventions.md, blueprint §15.15): scene files,
+# .meta files, shaders and goldens hash and diff the same everywhere.
+* text=auto eol=lf
+
+# Binary files: never converted, never diffed as text. Asset sources and
+# baked outputs first, then images, audio, fonts and build resources.
+*.glb    binary
+*.gltf   text eol=lf
+*.bin    binary
+*.pak    binary
+*.g3b    binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.ktx2   binary
+*.ktx    binary
+*.dds    binary
+*.hdr    binary
+*.exr    binary
+*.tga    binary
+*.bmp    binary
+*.gif    binary
+*.webp   binary
+*.ico    binary
+*.wav    binary
+*.ogg    binary
+*.mp3    binary
+*.flac   binary
+*.ttf    binary
+*.otf    binary
+*.woff   binary
+*.woff2  binary
+*.blend  binary
+*.fbx    binary
+*.syso   binary
+*.zip    binary
+*.gz     binary
+
+*.ibl    binary

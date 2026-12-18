@@ -1,0 +1,146 @@
+# Trogon Mods
+
+Build a mod manager into a game or run gameplay handlers in a headless simulation. The module has no dependency on the SDK, renderer or asset plugin. Use Go 1.27.1.
+
+| Package | Responsibility |
+| --- | --- |
+| [runtime](runtime) | Trogon plugin lifecycle and manager resource |
+| [manager](manager) | Discovery, load order, asset lookup, installation, verification and CLI |
+| [scripting](scripting) | Bounded gameplay expressions and event handlers |
+| [menu](menu) | F1 overlay, keyboard and mouse, preferences for the next launch |
+
+Run the standalone tests from this checkout.
+
+```sh
+GOWORK=off go test ./...
+GOWORK=off go vet ./...
+```
+
+## Choose how to host mods
+
+Import packages under `github.com/trogonengine/mods`. The examples alias
+`runtime` as `modruntime` to distinguish it from Go’s runtime. Use the
+matching Trogon Assets checkout for pack support. The game passes
+`manager.Options{OpenPack: assets.OpenModPack}` to the CLI and menu.
+The runtime also accepts a `runtime.PackProvider` resource from the asset
+plugin. A script-only host can omit the decoder. A mod with a pack and
+no decoder is rejected as a unit.
+
+- **Asset packs only.** Register the usual `assets.NewPlugin` with a source.
+  It discovers mods beside the executable. Set `Config.ModsDir` to change
+  the location. The original source can be embedded, on disk or a development
+  baker. Registry requests use overrides. Direct file reads do not.
+- **Gameplay or headless simulation.** Register `modruntime.NewPlugin(options)`.
+  It provides `modruntime.CapMods` and owns the `*manager.Manager` app resource.
+  The asset plugin uses this same manager if present. A simulation can run
+  the mod plugin alone. A game plugin can declare `OptionalAfter` for
+  `modruntime.CapMods` and get the resource during Init.
+- **Windowed controls.** Add `menu.New(win, options)` from
+  `github.com/trogonengine/mods/menu` to a windowed app with the render
+  plugin. The F1 overlay saves keyboard and mouse changes for the next launch.
+  Provide the same options to the CLI via `options.Command(os.Stdout, args...)`,
+  where args starts with `list`, `install`, `verify`, `enable`, `disable`, `order`
+  or `reset`. The starter game shows the full integration.
+- **Fixed content.** Set `assets.Config.DisableMods` and omit the explicit mod
+  and menu plugins. For multiplayer and replays use matching content and
+  settings on all participants. The manager does not negotiate them.
+
+## Package a mod
+
+Install only trusted content. A mod is either a regular `.pak` named for its
+ID or a directory under `mods/` containing `mod.json` plus `assets.pak`,
+`game.tmod` or both. The files must be regular files. Here is an example manifest.
+
+```json
+{
+  "id": "winter",
+  "name": "Winter trail",
+  "version": "1.0",
+  "description": "Snow on the trail and slippery boots.",
+  "requires": ["trail"],
+  "conflicts": ["summer"]
+}
+```
+
+Only `id` is required. IDs are case-sensitive. Manifest IDs start with an
+ASCII letter or digit and may include letters, digits, dots, underscores
+and hyphens, up to 96 characters. Versions are for display. Dependencies
+match exact IDs. The example needs a mod named `trail`.
+
+Keep the original GUID in an asset's source sidecar to replace it. Use a
+new GUID to add an asset that another asset or game code can reference.
+From the SDK checkout, run
+`go run ./cmd/assetbake pak -root ./replacement -out ./winter.pak`.
+Place that pack beside other mods or name it `assets.pak` in a mod folder.
+
+## Resolve and verify
+
+1. The manager reads `loadout.json` in the mods directory. For example,
+   `{"disabled":["summer"],"order":["trail","winter"]}` puts the listed IDs
+   after unlisted mods, which retain lexicographic filename order. Missing
+   directories are fine. Invalid settings cause the plugin to log a warning
+   and run without mods. Move damaged settings aside before restarting.
+2. It selects the first ready mod at each step. Requirements must load first.
+   When either side declares a conflict the first active mod wins. Missing
+   requirements, cycles, duplicate IDs, invalid indexes and script errors
+   block the affected mods and their dependents. See `manager.Manager.List()`.
+3. Later packs override earlier packs by GUID. Payloads load on demand.
+   A damaged winning entry returns an error. Installation and `mods verify`
+   check payloads, decoded asset formats and GUIDs. Verification covers
+   enabled mods and returns an error for blocked ones.
+4. Restart to apply changes. Exit before modifying any installed files.
+   Disable via the manager, move the mod out, or append `.disabled` to its
+   filename or directory. Programmatic preferences use `manager.Options.SetEnabled`
+   and `SetOrder`. Direct callers of `manager.Open` own `Close`. App resources
+   belong to the plugin.
+
+Up to 1,024 installed mods, 128 active mods and 1,048,576 combined pack
+entries are supported. JSON files are limited to 64 KiB each.
+
+## Expose gameplay rules
+
+```go
+options := manager.Options{API: scripting.API{
+    "tick": {
+        "speed": {Min: 0.5, Max: 15},
+        "shift": {ReadOnly: true},
+    },
+}}
+plugin := modruntime.NewPlugin(options)
+```
+
+Include the plugin in the app. From the consuming game plugin's Init, store
+`active := app.MustResource[*manager.Manager]()` if the capability is required.
+On each simulation tick supply every field as a finite number.
+
+```go
+values := scripting.Values{"speed": 4, "shift": shift}
+if err := active.Emit("tick", values); err != nil {
+    slog.Warn("gameplay mod", "err", err)
+}
+speed := values["speed"]
+```
+
+This `game.tmod` doubles speed while Shift is held.
+
+```
+func tick() {
+    if shift {
+        speed = speed * 2
+    }
+}
+```
+
+Handlers run in load order. They can read fields and write bounded
+outputs with `=`. Values are numeric. Zero is false, comparisons yield 0
+or 1, and `&&` and `||` short-circuit. Expressions support parentheses,
+`+`, `-`, `*`, `/`, `!`, `==`, `!=`, `<`, `<=`, `>` and `>=`. Use `if` and
+`else` to branch. An arithmetic fault discards that handler's writes and
+reports an error while later handlers still run. State belongs to the game.
+Include persistent outputs in the simulation hash.
+
+The interpreter accepts at most 16 KiB of source, 512 syntax nodes,
+32 nesting levels and 32 fields per event. No imports, calls, loops,
+native libraries, filesystem or network operations are exposed. A nil
+event API disables scripts. If a script fails to compile, its pack also
+stays inactive.

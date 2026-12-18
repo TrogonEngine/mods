@@ -16,12 +16,14 @@ type Dialogue struct {
 }
 
 // Choice describes a reply. Requires checks an item without consuming it.
-// Take and Give transfer one item each. Completed checks a finished quest,
-// Start activates an unstarted one. Once is shared across uses of this ID.
+// Take and Give transfer one item each. Completed, Active and Failed check
+// quest state. Fail ends an active quest and Start activates an unstarted one.
+// Once is shared across uses of this ID.
 type Choice struct {
 	ID, Text, Next       string
 	Requires, Take, Give string
 	Completed, Start     string
+	Active, Failed, Fail string
 	Once                 bool
 }
 
@@ -54,7 +56,27 @@ func readChoice(e records.Entry) Choice {
 		ID: e.ID, Text: field("text"), Next: field("next"),
 		Requires: field("requires"), Take: field("take"), Give: field("give"),
 		Completed: field("completed"), Start: field("start"), Once: e.Fields["once"] == true,
+		Active: field("active"), Failed: field("failed"), Fail: field("fail"),
 	}
+}
+
+func (c Choice) validate() error {
+	// One quest cannot be in two different states before a reply.
+	// Fail requires an active quest, so Active and Fail may share an ID.
+	if c.Fail == c.Active {
+		c.Fail = ""
+	}
+	seen := map[string]bool{}
+	for _, id := range []string{c.Completed, c.Start, c.Failed, c.Active, c.Fail} {
+		if id == "" {
+			continue
+		}
+		if seen[id] {
+			return fmt.Errorf("%s: contradictory requirements for quest %q", c.ID, id)
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 func (c *conversations) current(npc string) string {
@@ -73,7 +95,10 @@ func (j *Journal) available(c Choice) bool {
 			return false
 		}
 	}
-	if c.Requires != "" && j.Count(c.Requires) == 0 || c.Take != "" && j.Count(c.Take) == 0 {
+	if c.Active != "" && !j.active(c.Active) || c.Fail != "" && !j.active(c.Fail) || c.Failed != "" && j.stages[c.Failed] >= 0 {
+		return false
+	}
+	if c.Requires != "" && j.Count(c.Requires) == 0 || c.Take != "" && j.Available(c.Take) == 0 {
 		return false
 	}
 	return c.Give == "" || c.Give == c.Take || j.Count(c.Give) < maxStack
@@ -112,13 +137,13 @@ func (j *Journal) Choose(npc, choiceID string) (Dialogue, error) {
 		return Dialogue{}, fmt.Errorf("choice %q unavailable for NPC %q", choiceID, npc)
 	}
 	if c.Take != "" {
-		j.inventory[c.Take]--
-		if j.inventory[c.Take] == 0 {
-			delete(j.inventory, c.Take)
-		}
+		j.spend(c.Take, 1)
 	}
 	if c.Give != "" {
 		j.inventory[c.Give]++
+	}
+	if c.Fail != "" {
+		j.stages[c.Fail] = -j.stages[c.Fail]
 	}
 	if c.Start != "" {
 		j.stages[c.Start] = 1
@@ -148,6 +173,9 @@ func (j *Journal) EndDialogue(npc string) {
 // since a reply was chosen, but quest stages and once-only flags never reset.
 func (j *Journal) canHaveChosen(c Choice, s save) bool {
 	if c.Once && !s.Used[c.ID] || c.Start != "" && s.Stages[c.Start] == 0 {
+		return false
+	}
+	if c.Active != "" && s.Stages[c.Active] == 0 || c.Fail != "" && s.Stages[c.Fail] >= 0 || c.Failed != "" && s.Stages[c.Failed] >= 0 {
 		return false
 	}
 	if c.Completed != "" {

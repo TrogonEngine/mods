@@ -1,0 +1,32 @@
+{
+  "records": [
+    {"kind":"item","id":"forge:ore","fields":{"name":"Iron ore","value":2}},
+    {"kind":"item","id":"forge:knife","fields":{"name":"Knife","value":3,"slot":"hand","damage":2}},
+    {"kind":"item","id":"forge:sword","fields":{"name":"Iron sword","value":9,"slot":"hand","damage":8}},
+    {"kind":"item","id":"forge:coat","fields":{"name":"Guard coat","value":12,"slot":"body","armor":4}},
+    {"kind":"item","id":"forge:tonic","fields":{"name":"Tonic","value":4,"heal":20}},
+
+    {"kind":"ingredient","id":"forge:metal","fields":{"item":"forge:ore","count":2}},
+    {"kind":"ingredient","id":"forge:fee","fields":{"item":"port:coin","count":1}},
+    {"kind":"ingredient","id":"forge:blade","fields":{"item":"forge:sword","count":1}},
+    {"kind":"recipe","id":"forge:smith","fields":{"ingredients":["forge:metal","forge:fee"],"output":"forge:sword"}},
+    {"kind":"recipe","id":"forge:salvage","fields":{"ingredients":["forge:blade"],"output":"forge:ore"}},
+    {"kind":"recipe","id":"forge:brew","fields":{
+      "ingredients":["forge:fee"],"output":"forge:tonic","count":2,"completed":"forge:repair"
+    }},
+
+    {"kind":"dialogue","id":"port:watch","fields":{"choices":{"add":["forge:divert","forge:return","forge:sell"]}}},
+    {"kind":"choice","id":"forge:divert","fields":{
+      "text":"Leave the signal to the crew. I'll fetch parts instead.",
+      "active":"port:signal","fail":"port:signal","start":"forge:repair","once":true
+    }},
+    {"kind":"choice","id":"forge:return","fields":{
+      "text":"What happened to the signal?","failed":"port:signal","next":"forge:report"
+    }},
+    {"kind":"dialogue","id":"forge:report","fields":{"line":"The crew is sending up flares until we fix it."}},
+    {"kind":"choice","id":"forge:sell","fields":{"text":"Sell a sword.","take":"forge:sword","give":"port:coin"}},
+    {"kind":"quest","id":"forge:repair","fields":{
+      "title":"Fetch replacement parts","giver":"port:guard","route":["port:pier"],"reward":"forge:coat","manual":true
+    }}
+  ]
+}

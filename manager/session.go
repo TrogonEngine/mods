@@ -22,7 +22,8 @@ func gameDigest(o Options) ([32]byte, error) {
 		API     scripting.API
 		Actions scripting.Actions
 		Content *records.Definition
-	}{o.API, o.Actions, o.Content})
+		Build   string `json:",omitempty"`
+	}{o.API, o.Actions, o.Content, o.BuildID})
 	return sha256.Sum256(data), err
 }
 
@@ -40,9 +41,11 @@ func (m *Manager) Fingerprint() (string, error) {
 				return
 			}
 			header := sha256.Sum256(data)
-			h.Write(header[:])
-			h.Write(a.dataHash[:])
-			h.Write(a.scriptHash[:])
+			digest := sha256.New()
+			both := io.MultiWriter(h, digest)
+			both.Write(header[:])
+			both.Write(a.dataHash[:])
+			both.Write(a.scriptHash[:])
 			pack := sha256.New()
 			if a.file != nil {
 				st, err := a.file.Stat()
@@ -55,7 +58,8 @@ func (m *Manager) Fingerprint() (string, error) {
 					return
 				}
 			}
-			h.Write(pack.Sum(nil))
+			both.Write(pack.Sum(nil))
+			m.locked = append(m.locked, LockedMod{ID: a.id, Hash: hex.EncodeToString(digest.Sum(nil))})
 		}
 		m.lock = hex.EncodeToString(h.Sum(nil))
 	})

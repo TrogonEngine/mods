@@ -45,6 +45,9 @@ const maxPackBytes = 4 << 30
 
 // Options describes the game's mod directory and available gameplay hooks.
 type Options struct {
+	// BuildID identifies the game's simulation, map and base assets for
+	// saves and multiplayer. Change it when that content changes.
+	BuildID string
 	// ValidateContent checks game-specific invariants on the base and after
 	// each resolved record batch. A failure rejects that whole mod. It must
 	// be deterministic and side-effect free, including during verification.
@@ -121,21 +124,24 @@ type mounted struct {
 // Call Close on managers returned by Open after
 // all loaders stop. Read and Emit are safe with separate event values.
 type Manager struct {
-	dir         string
-	loadout     loadout
-	discovered  []*candidate
-	active      []mounted
-	packs       []int
-	actions     bool
-	catalog     *records.Catalog
-	gameHash    [32]byte
-	lockOnce    sync.Once
-	lock        string
-	lockErr     error
-	sessionOnce sync.Once
-	session     *Session
-	closeOnce   sync.Once
-	closeErr    error
+	dir             string
+	loadout         loadout
+	discovered      []*candidate
+	active          []mounted
+	packs           []int
+	actions         bool
+	catalog         *records.Catalog
+	validateContent func(*records.Catalog) error
+	gameHash        [32]byte
+	buildID         string
+	locked          []LockedMod
+	lockOnce        sync.Once
+	lock            string
+	lockErr         error
+	sessionOnce     sync.Once
+	session         *Session
+	closeOnce       sync.Once
+	closeErr        error
 }
 
 // Records exposes the immutable, merged game data for this launch.
@@ -196,7 +202,10 @@ func Open(o Options) (*Manager, error) { return openWith(o, nil) }
 // Base constructs the game catalog without inspecting a mod directory.
 // It also lets a game run with its original records after a loadout error.
 func Base(o Options) (*Manager, error) {
-	m := &Manager{actions: len(o.Actions) > 0}
+	if len(o.BuildID) > 256 {
+		return nil, errors.New("build ID exceeds 256 bytes")
+	}
+	m := &Manager{actions: len(o.Actions) > 0, buildID: o.BuildID, validateContent: o.ValidateContent}
 	var err error
 	if o.Content != nil {
 		m.catalog, err = records.New(*o.Content)

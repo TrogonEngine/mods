@@ -7,9 +7,13 @@ Build a mod manager into a game or run gameplay handlers in a headless simulatio
 | Package | Responsibility |
 | --- | --- |
 | [records](records) | Typed content, stable IDs, field-level patches and contributor history |
-| [placements](placements) | Stable world cells, model references and object transforms |
-| [actors](actors) | Multi-agent patrols, pathfinding, crowd avoidance and checkpoints |
-| [quests](quests) | Locations, branching conversations, manual quests, trades and rewards |
+| [placements](placements) | Cell streaming, model references and object transforms |
+| [actors](actors) | Multi-floor patrols, shifts, pursuit, collision grids and checkpoints |
+| [encounters](encounters) | Factions, allies, autonomous combat and healing |
+| [poses](poses) | Keyframes for placed scenery |
+| [timers](timers) | Delayed and repeating events |
+| [extensions](extensions) | Game-owned schema, event and action registration |
+| [quests](quests) | Branching conversations, quests, trading, crafting and equipment |
 | [runtime](runtime) | Trogon plugin lifecycle and manager resource |
 | [manager](manager) | Discovery, ordering, asset lookup, profiles, save state, conflict reporting and CLI |
 | [scripting](scripting) | Gameplay handlers, local variables, numeric helpers and game-defined actions |
@@ -46,9 +50,12 @@ no decoder is rejected as a unit.
   plugin. The F1 overlay saves keyboard and mouse changes for the next launch.
   Provide the same options to the CLI via `options.Command(os.Stdout, args...)`,
   where args starts with `list`, `install`, `verify`, `enable`, `disable`, `order`,
-  `reset`, `profile`, `schema`, `records`, `refs`, `conflicts` or `fingerprint`. The starter game shows the full integration.
+  `reset`, `profile`, `schema`, `records`, `refs`, `conflicts` or `fingerprint`. See [authoring](AUTHORING.md)
+  for `enable-tree`, `patch`, `lock`, `check`, `sync`, `bundle` and `unpack`.
 - **Fixed content.** Set `assets.Config.DisableMods` and omit the explicit mod
-  and menu plugins. For multiplayer and replays compare `Manager.Fingerprint()` and your own game build and content IDs before play. The host handles the handshake.
+  and menu plugins. For multiplayer and replays set
+  `Options.BuildID` and compare `Manager.Lock()` with `Manager.CheckLock`.
+  The host supplies the connection and login protocol.
 
 ## Package a mod
 
@@ -94,7 +101,7 @@ Place that pack beside other mods or name it `assets.pak` in a mod folder.
    A damaged winning entry returns an error. Installation and `mods verify`
    check payloads, decoded asset formats and GUIDs. Verification covers
    enabled mods and returns an error for blocked ones.
-4. Restart to apply changes. Exit before modifying any installed files.
+4. Restart to apply changes in the starter. Hosts can opt into [development reload](manager/RELOAD.md). Exit before modifying any installed files.
    Disable via the manager, move the mod out, or append `.disabled` to its
    filename or directory. Programmatic preferences use `manager.Options.SetEnabled`
    and `SetOrder`. Direct callers of `manager.Open` own `Close`. App resources

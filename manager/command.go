@@ -37,9 +37,40 @@ func (o Options) Command(w io.Writer, args ...string) error {
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
-	const usage = "usage: mods list | verify | install PATH | enable ID... | disable ID... | order [ID...] | reset | records [ID] | refs ID | schema | conflicts | fingerprint | profile list|save NAME|use NAME"
+	const usage = "usage: mods list | verify | install PATH | enable ID... | enable-tree ID... | disable ID... | order [ID...] | reset | records [ID] | refs ID | schema | conflicts | fingerprint | lock | check FILE | sync FILE | patch DIR | bundle FILE | unpack FILE NEW_DIR | profile list|save NAME|use NAME"
 	action, ids := args[0], args[1:]
 	switch action {
+	case "enable-tree":
+		if err := o.EnableTree(ids...); err != nil {
+			return err
+		}
+	case "bundle":
+		if len(ids) != 1 {
+			return errors.New(usage)
+		}
+		return o.Bundle(ids[0])
+	case "unpack":
+		if len(ids) != 2 {
+			return errors.New(usage)
+		}
+		return o.Unpack(ids[0], ids[1])
+	case "check", "sync":
+		if len(ids) != 1 {
+			return errors.New(usage)
+		}
+		l, err := readLockFile(ids[0])
+		if err != nil {
+			return err
+		}
+		if action == "sync" {
+			return o.Sync(l)
+		}
+		m, err := Open(o)
+		if err != nil {
+			return err
+		}
+		defer m.Close()
+		return m.CheckLock(l)
 	case "profile":
 		if len(ids) == 1 && ids[0] == "list" {
 			names, err := o.Profiles()
@@ -72,6 +103,10 @@ func (o Options) Command(w io.Writer, args ...string) error {
 		if len(ids) > 1 {
 			return errors.New(usage)
 		}
+	case "patch":
+		if len(ids) != 1 {
+			return errors.New(usage)
+		}
 	case "refs":
 		if len(ids) != 1 || ids[0] == "" {
 			return errors.New("usage: mods refs ID")
@@ -83,7 +118,7 @@ func (o Options) Command(w io.Writer, args ...string) error {
 		if err := o.Install(ids[0]); err != nil {
 			return err
 		}
-	case "list", "verify", "reset", "conflicts", "fingerprint":
+	case "list", "verify", "reset", "conflicts", "fingerprint", "lock":
 		if len(ids) != 0 {
 			return errors.New(usage)
 		}
@@ -119,6 +154,8 @@ func (o Options) Command(w io.Writer, args ...string) error {
 			return fmt.Errorf("unknown record %q", ids[0])
 		}
 		return printJSON(w, entry)
+	case "patch":
+		return m.WritePatch(ids[0])
 	case "refs":
 		report, err := m.References(ids[0])
 		if err != nil {
@@ -127,6 +164,12 @@ func (o Options) Command(w io.Writer, args ...string) error {
 		return printJSON(w, report)
 	case "conflicts":
 		return printJSON(w, m.Overrides())
+	case "lock":
+		l, err := m.Lock()
+		if err != nil {
+			return err
+		}
+		return printJSON(w, l)
 	case "fingerprint":
 		if err := m.ready(); err != nil {
 			return err

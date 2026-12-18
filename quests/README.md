@@ -114,3 +114,101 @@ reachable reply.
   Restore checks the content fingerprint, one-time flags and whether each
   saved line is reachable from that NPC's opening line before changing
   live state. The host owns the rest of the game save.
+
+## Equipment, healing and crafting
+
+Install [The guard's forge](examples/forge/records.json) with
+[The signal light](testdata/port/records.json). The forge adds recipes,
+two weapons, a coat, a tonic and an alternative quest. Run the
+[example tests](items_test.go) with `go test ./quests` from the module root.
+
+A gear item has a `slot` such as `hand` or `body`. Slot names use the
+manifest ID character and length rules. Optional `damage` and `armor`
+bonuses are whole numbers from 0 to 10,000. A consumable instead sets
+`heal` to a whole number from 1 to 1,000,000.
+
+```json
+{
+  "records": [
+    {"id":"smith:ore","kind":"item","fields":{"name":"Ore","value":1}},
+    {"id":"smith:blade","kind":"item","fields":{"name":"Blade","value":4,"slot":"hand","damage":6}},
+    {"id":"smith:metal","kind":"ingredient","fields":{"item":"smith:ore","count":2}},
+    {"id":"smith:make","kind":"recipe","fields":{"ingredients":["smith:metal"],"output":"smith:blade"}}
+  ]
+}
+```
+
+Give the example mod the ID `smith`. Use one ingredient per input item.
+Ingredient counts and the optional recipe output `count` are whole numbers
+from 1 to 1,000,000. Output defaults to one item per batch. An optional
+`completed` quest ID locks a recipe until its quest is turned in.
+
+```go
+if err := j.Give("smith:ore", 4); err != nil {
+    return err
+}
+if err := j.Craft("smith:make", 2); err != nil {
+    return err
+}
+if err := j.Equip("smith:blade"); err != nil {
+    return err
+}
+// One blade is equipped. The other can still be sold or used for crafting.
+fmt.Println(j.Count("smith:blade"), j.Available("smith:blade")) // 2 1
+```
+
+- `Recipes()` returns detached recipes in ID order. `CanCraft(id, batches)`
+  previews the action. `Craft` checks the full cost and the final stack
+  size before changing any inventory. A batch cannot use its own outputs.
+- `Equipment()` returns a detached slot-to-item map. `Equip` replaces
+  whatever occupied the slot. `Unequip("hand")` releases the reserved
+  unit. `Take(id, n)`, trades and recipes can only spend available units.
+- `Stats()` sums the equipped bonuses and caps each at 1,000,000.
+  `Use(id)` consumes a healing item and returns its healing points.
+  The game chooses the recipient, checks its health and applies the effect.
+
+For a game using [encounters](../encounters), update the fighter's bonuses
+after changing equipment and after restoring a journal. Use the same
+simulation thread for the health check and the effect.
+
+```go
+stats := j.Stats()
+if err := combat.SetBonuses(fighterID, stats.Damage, stats.Armor); err != nil {
+    return err
+}
+if f, ok := combat.Lookup(fighterID); ok && f.HP > 0 && f.HP < f.MaxHP {
+    points, err := j.Use("forge:tonic")
+    if err != nil {
+        return err
+    }
+    return combat.Heal(fighterID, float64(points))
+}
+```
+
+## Alternate objectives and failure
+
+A reply can check an `active` or `failed` quest. The `fail` effect ends an
+active quest with no reward. Combine it with `start` on a different quest
+to change the player's objectives. The journal checks every condition,
+item and quest before applying any part of the choice.
+
+```json
+{
+  "kind":"choice","id":"forge:divert",
+  "fields":{
+    "text":"Leave the signal to the crew. I'll fetch parts instead.",
+    "active":"port:signal","fail":"port:signal","start":"forge:repair","once":true
+  }
+}
+```
+
+In the forge example, use the harbour pass to accept the keeper's quest
+and visit the signal light. Pick this reply with the guard before turning
+the first quest in. Fetch the parts from the pier and return to the guard
+for a coat and access to the tonic recipe.
+
+The game can also call `Fail(questID)` directly, for example when a
+deadline passes. Failed quests keep `Started` and the visited count,
+set `Failed` and clear `Next`. They cannot restart or pay out.
+Saved journals and simulation hashes include quest outcomes and equipment.
+Save combat health separately in the game.

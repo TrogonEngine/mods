@@ -96,6 +96,10 @@ func (o Options) UseProfile(name string) error {
 	if err = readJSON(root, path, &p); err != nil {
 		return err
 	}
+	return o.applySelection(dir, p, nil)
+}
+
+func (o Options) applySelection(dir string, p profile, lock *Lock) error {
 	if p.Active == nil || len(p.Active) > maxMods {
 		return errors.New("invalid profile")
 	}
@@ -107,6 +111,11 @@ func (o Options) UseProfile(name string) error {
 		ids[id] = true
 	}
 	next := loadout{Order: p.Active}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
@@ -131,6 +140,14 @@ func (o Options) UseProfile(name string) error {
 	for i, id := range p.Active {
 		if i >= len(trial.active) || trial.active[i].id != id {
 			return fmt.Errorf("profile needs %q at position %d", id, i+1)
+		}
+	}
+	if lock != nil {
+		if err := trial.Verify(); err != nil {
+			return err
+		}
+		if err := trial.CheckLock(*lock); err != nil {
+			return err
 		}
 	}
 	digest, err := trial.Fingerprint()

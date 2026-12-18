@@ -24,16 +24,29 @@ func Schema() records.Schema {
 		return records.Field{Type: records.Ref, Target: target, Optional: true}
 	}
 	flag := records.Field{Type: records.Flag, Optional: true}
+	count := records.Field{Type: records.Number, Min: 1, Max: maxStack}
+	amount := count
+	amount.Optional = true
+	bonus := records.Field{Type: records.Number, Max: 10000, Optional: true}
 	return records.Schema{
 		"location": {"name": text, "x": coord, "y": coord, "z": coord, "radius": {Type: records.Number, Min: 0.1, Max: 1000}},
 		"npc":      {"name": text, "greeting": text, "thanks": text, "home": {Type: records.Ref, Target: "location"}, "dialogue": ref("dialogue")},
-		"item":     {"name": text, "value": {Type: records.Number, Max: 1000000}},
+		"item": {
+			"name": text, "value": {Type: records.Number, Max: 1000000},
+			"slot": {Type: records.Text, Optional: true}, "damage": bonus, "armor": bonus, "heal": amount,
+		},
+		"ingredient": {"item": {Type: records.Ref, Target: "item"}, "count": count},
+		"recipe": {
+			"ingredients": {Type: records.Refs, Target: "ingredient"},
+			"output":      {Type: records.Ref, Target: "item"}, "count": amount, "completed": ref("quest"),
+		},
 		"quest":    {"title": text, "giver": {Type: records.Ref, Target: "npc"}, "route": {Type: records.Refs, Target: "location"}, "reward": {Type: records.Ref, Target: "item"}, "manual": flag},
 		"dialogue": {"line": text, "choices": {Type: records.Refs, Target: "choice", Optional: true}},
 		"choice": {
 			"text": text, "next": ref("dialogue"), "once": flag,
 			"requires": ref("item"), "take": ref("item"), "give": ref("item"),
 			"completed": ref("quest"), "start": ref("quest"),
+			"active": ref("quest"), "failed": ref("quest"), "fail": ref("quest"),
 		},
 	}
 }
@@ -46,8 +59,10 @@ type NPC struct {
 	ID, Name, Home, Greeting, Thanks string
 }
 type Item struct {
-	ID, Name string
-	Value    float64
+	ID, Name            string
+	Value               float64
+	Slot                string
+	Damage, Armor, Heal int
 }
 type Quest struct {
 	ID, Title, Giver, Reward string
@@ -55,11 +70,11 @@ type Quest struct {
 }
 
 // Progress reports the next location or the NPC to return to. Completed
-// quests stay in the journal and cannot pay their reward twice.
+// and failed quests stay in the journal, with no further objectives.
 type Progress struct {
-	Started, Complete bool
-	Visited           int
-	Next              string
+	Started, Complete, Failed bool
+	Visited                   int
+	Next                      string
 }
 
 type Journal struct {
@@ -72,6 +87,8 @@ type Journal struct {
 	manual     map[string]bool
 	stages     map[string]int
 	inventory  map[string]int
+	equipment  map[string]string
+	recipes    map[string]Recipe
 	dialogues  conversations
 }
 
@@ -87,7 +104,7 @@ func New(m *manager.Manager) (*Journal, error) {
 }
 
 // Validate can be used as manager.Options.ValidateContent to catch invalid
-// conversations before a mod becomes active.
+// conversations, gear or recipes before a mod becomes active.
 func Validate(catalog *records.Catalog) error {
 	_, err := compile(catalog)
 	return err
@@ -108,8 +125,11 @@ func compile(catalog *records.Catalog) (*Journal, error) {
 	}
 	j := &Journal{
 		items: map[string]Item{}, stages: map[string]int{}, inventory: map[string]int{},
+		equipment: map[string]string{}, recipes: map[string]Recipe{},
 		questIndex: map[string]int{}, manual: map[string]bool{}, dialogues: newConversations(),
 	}
+	ingredients := map[string]Ingredient{}
+	var recipes []records.Entry
 	for _, e := range catalog.List("") {
 		v := e.Fields
 		switch e.Kind {
@@ -132,12 +152,24 @@ func compile(catalog *records.Catalog) (*Journal, error) {
 			j.dialogues.nodes[e.ID] = node{line: v["line"].(string), choices: choices}
 		case "choice":
 			c := readChoice(e)
-			if c.Start != "" && c.Completed == c.Start {
-				return nil, fmt.Errorf("%s: cannot both require and start quest %q", e.ID, c.Start)
+			if err := c.validate(); err != nil {
+				return nil, err
 			}
 			j.dialogues.choices[e.ID] = c
 		case "item":
-			j.items[e.ID] = Item{e.ID, v["name"].(string), v["value"].(float64)}
+			item, err := readItem(e)
+			if err != nil {
+				return nil, err
+			}
+			j.items[e.ID] = item
+		case "ingredient":
+			count, err := whole(e, "count", 0)
+			if err != nil {
+				return nil, err
+			}
+			ingredients[e.ID] = Ingredient{Item: v["item"].(string), Count: count}
+		case "recipe":
+			recipes = append(recipes, e)
 		case "quest":
 			j.questIndex[e.ID] = len(j.quests)
 			if v["manual"] == true {
@@ -145,6 +177,13 @@ func compile(catalog *records.Catalog) (*Journal, error) {
 			}
 			j.quests = append(j.quests, Quest{e.ID, v["title"].(string), v["giver"].(string), v["reward"].(string), v["route"].([]string)})
 		}
+	}
+	for _, e := range recipes {
+		r, err := readRecipe(e, ingredients)
+		if err != nil {
+			return nil, err
+		}
+		j.recipes[r.ID] = r
 	}
 	return j, nil
 }
@@ -181,15 +220,31 @@ func (j *Journal) Status(id string) (Progress, bool) {
 	}
 	q := j.quests[i]
 	stage := j.stages[id]
-	p := Progress{Started: stage > 0, Complete: stage == len(q.Route)+2, Visited: max(0, min(stage-1, len(q.Route)))}
+	p := Progress{Started: stage != 0, Complete: stage == len(q.Route)+2, Failed: stage < 0}
+	p.Visited = max(0, min(max(stage, -stage)-1, len(q.Route)))
 	switch {
-	case p.Complete:
+	case p.Complete, p.Failed:
 	case stage == 0 || stage > len(q.Route):
 		p.Next = q.Giver
 	default:
 		p.Next = q.Route[stage-1]
 	}
 	return p, true
+}
+
+func (j *Journal) active(id string) bool {
+	p, ok := j.Status(id)
+	return ok && p.Started && !p.Complete && !p.Failed
+}
+
+// Fail ends an active quest permanently without paying the reward.
+// A negative stage preserves how many locations were visited before failure.
+func (j *Journal) Fail(id string) error {
+	if !j.active(id) {
+		return fmt.Errorf("quest %q is not active", id)
+	}
+	j.stages[id] = -j.stages[id]
+	return nil
 }
 
 // Talk starts automatic quests on first contact and turns in finished routes
@@ -242,6 +297,7 @@ type save struct {
 	Mods      json.RawMessage   `json:"mods"`
 	Stages    map[string]int    `json:"stages"`
 	Inventory map[string]int    `json:"inventory"`
+	Equipment map[string]string `json:"equipment"`
 	Cursors   map[string]string `json:"cursors"`
 	Used      map[string]bool   `json:"used"`
 }
@@ -253,7 +309,7 @@ func (j *Journal) Save() ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(save{
-		Mods: state, Stages: j.stages, Inventory: j.inventory,
+		Mods: state, Stages: j.stages, Inventory: j.inventory, Equipment: j.equipment,
 		Cursors: j.dialogues.cursors, Used: j.dialogues.used,
 	})
 }
@@ -267,12 +323,13 @@ func (j *Journal) Restore(data []byte) error {
 	if err := jsonv2.Unmarshal(data, &s, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return err
 	}
-	if s.Stages == nil || s.Inventory == nil || s.Cursors == nil || s.Used == nil {
+	if s.Stages == nil || s.Inventory == nil || s.Equipment == nil || s.Cursors == nil || s.Used == nil {
 		return errors.New("missing journal data")
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.Stages)) {
 		i, ok := j.questIndex[id]
-		if !ok || s.Stages[id] < 1 || s.Stages[id] > len(j.quests[i].Route)+2 {
+		stage := s.Stages[id]
+		if !ok || stage == 0 || stage < -len(j.quests[i].Route)-1 || stage > len(j.quests[i].Route)+2 {
 			return fmt.Errorf("invalid stage of %q", id)
 		}
 	}
@@ -281,13 +338,19 @@ func (j *Journal) Restore(data []byte) error {
 			return fmt.Errorf("invalid inventory entry %q", id)
 		}
 	}
+	for _, slot := range slices.Sorted(maps.Keys(s.Equipment)) {
+		id := s.Equipment[slot]
+		if slot == "" || j.items[id].Slot != slot || s.Inventory[id] < 1 {
+			return fmt.Errorf("invalid equipment in slot %q", slot)
+		}
+	}
 	if err := j.validateDialogue(s); err != nil {
 		return err
 	}
 	if err := j.session.Restore(s.Mods); err != nil {
 		return err
 	}
-	j.inventory, j.stages = s.Inventory, s.Stages
+	j.inventory, j.stages, j.equipment = s.Inventory, s.Stages, s.Equipment
 	j.dialogues.cursors, j.dialogues.used = s.Cursors, s.Used
 	return nil
 }
@@ -303,6 +366,11 @@ func (j *Journal) HashState(h *core.StateHasher) {
 	for _, id := range slices.Sorted(maps.Keys(j.inventory)) {
 		h.String(id)
 		h.Int64(int64(j.inventory[id]))
+	}
+	h.Int64(int64(len(j.equipment)))
+	for _, slot := range slices.Sorted(maps.Keys(j.equipment)) {
+		h.String(slot)
+		h.String(j.equipment[slot])
 	}
 	h.Int64(int64(len(j.dialogues.cursors)))
 	for _, npc := range slices.Sorted(maps.Keys(j.dialogues.cursors)) {

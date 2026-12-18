@@ -221,3 +221,90 @@ It includes the host record and scripting contract, mod order, manifest
 values, script and record file bytes, and pack contents. Check it separately
 from the base game build before replay or multiplayer. This detects different
 inputs. It cannot authenticate the author or validate game-specific logic.
+
+## Build a gameplay mod
+
+The Signal Tower starter example combines scripts and data. Each subsystem
+can also be integrated independently. Start with these guides.
+
+| Goal | Guide |
+|---|---|
+| Define factions, allies, enemies, health, damage or defense | [Encounters](encounters/README.md) |
+| Cross floors, work shifts, chase a target or avoid walls | [Navigation and schedules](actors/README.md) |
+| Trade, equip gear, craft, consume items or fail a quest | [Journal](quests/README.md) |
+| Run a delayed or repeating event | [Timers](timers/README.md) |
+| Animate a placement's translation, scale or yaw | [Animation clips](poses/README.md) |
+| Stream in world cells on demand | [Cell streaming](placements/README.md) |
+| Add your own record types, events and game commands | [Developer extensions](extensions/README.md) |
+| Verify and swap a development loadout | [Development reload](manager/RELOAD.md) |
+
+A save for these features includes each simulation's state. Verify the
+game build, base world, content and map before resuming. Load all chunks
+into temporary simulations and commit them together. The starter's
+`Game.SaveMods` and `Game.RestoreMods` do this for the journal, combat,
+patrols, timer clocks, animations and script outputs. The game owns player
+position, input, world state and the fixed-step clock.
+
+## Resolve a conflict and share the result
+
+```sh
+./mygame mods enable-tree signal
+./mygame mods verify
+./mygame mods conflicts
+./mygame mods patch harbor-fixes
+```
+
+`enable-tree` enables a mod and the hard requirements already installed on
+disk. An unresolved dependency, conflict or broken enabled mod cancels the
+change. Optional ordering hints do not enable additional mods.
+
+`patch` creates a new folder with the winning values of contested record
+fields. Its basename becomes the new mod ID. Review and edit the generated
+`records.json` before installing it. Lists become explicit arrays. The patch
+requires the contributing mods, owners of referenced records and applicable
+pack providers. It includes no compiled scripts or pack payloads. Only
+asset conflicts present means there is no data patch to write.
+
+```sh
+./mygame mods install harbor-fixes
+./mygame mods verify
+./mygame mods lock > harbor.json
+./mygame mods bundle harbor.tmods
+```
+
+A bundle is an uncompressed ZIP with a lock and the active mod files.
+Only distribute content you have permission to share. Bare packs become
+folder mods, so portable manifest IDs are required. The export omits
+disabled mods, profiles, personal settings and saves. The combined budget
+for packaged mod files is 8 GiB. Archive paths use fixed, numbered folder
+names. The manifest gives each mod its identity.
+
+On another copy of the same game, unpack into a **new** directory.
+
+```sh
+./mygame mods unpack harbor.tmods harbor-mods
+./mygame -mods-dir harbor-mods mods check harbor.json
+./mygame -mods-dir harbor-mods
+```
+
+Unpacking stages files, validates contents and compares the lock before
+publishing the directory. Use a fresh directory for updates. Switch the
+`-mods-dir` argument back to keep using a previous setup. If the files are
+already installed, `./mygame mods sync harbor.json` changes the next launch's
+order and enabled set only after testing an exact match. It does not fetch
+or replace any files.
+
+## Check multiplayer and replay compatibility
+
+Set `Options.BuildID` to a stable identifier for your simulation, map and
+base assets. Change it when those change. Use the same options for the
+game and management commands. Exchange a JSON-encoded `m.Lock()` through
+your game's authenticated lobby protocol. Read one framed message with
+`manager.ReadLock`, then call `m.CheckLock(remote)` on the running manager
+before starting the match. A lock covers order, mod contents and the
+game contract. The first mismatch identifies the build, mod, order or
+fingerprint that differs. ReadLock accepts up to 1 MiB.
+
+Checking a lock never enables packages. Use Sync explicitly with trusted
+files before the next launch. A digest cannot establish who published a
+bundle. The game owns player authentication, transport and network policy.

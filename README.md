@@ -2,11 +2,16 @@
 
 Build a mod manager into a game or run gameplay handlers in a headless simulation. The module has no dependency on the SDK, renderer or asset plugin. Use Go 1.27.1.
 
+[Author a data mod, patch another mod, or integrate the developer APIs](AUTHORING.md).
+
 | Package | Responsibility |
 | --- | --- |
+| [records](records) | Typed content, stable IDs, field-level patches and contributor history |
+| [placements](placements) | Stable world cells, model references and object transforms |
+| [quests](quests) | Optional locations, NPC dialogue, route objectives, rewards and inventory |
 | [runtime](runtime) | Trogon plugin lifecycle and manager resource |
-| [manager](manager) | Discovery, load order, asset lookup, installation, verification and CLI |
-| [scripting](scripting) | Bounded gameplay expressions and event handlers |
+| [manager](manager) | Discovery, ordering, asset lookup, profiles, save state, conflict reporting and CLI |
+| [scripting](scripting) | Bounded gameplay handlers, private variables and game-defined actions |
 | [menu](menu) | F1 overlay, keyboard and mouse, preferences for the next launch |
 
 Run the standalone tests from this checkout.
@@ -39,17 +44,16 @@ no decoder is rejected as a unit.
   `github.com/trogonengine/mods/menu` to a windowed app with the render
   plugin. The F1 overlay saves keyboard and mouse changes for the next launch.
   Provide the same options to the CLI via `options.Command(os.Stdout, args...)`,
-  where args starts with `list`, `install`, `verify`, `enable`, `disable`, `order`
-  or `reset`. The starter game shows the full integration.
+  where args starts with `list`, `install`, `verify`, `enable`, `disable`, `order`,
+  `reset`, `profile`, `schema`, `records`, `conflicts` or `fingerprint`. The starter game shows the full integration.
 - **Fixed content.** Set `assets.Config.DisableMods` and omit the explicit mod
-  and menu plugins. For multiplayer and replays use matching content and
-  settings on all participants. The manager does not negotiate them.
+  and menu plugins. For multiplayer and replays compare `Manager.Fingerprint()` and your own game build and content IDs before play. The host handles the handshake.
 
 ## Package a mod
 
 Install only trusted content. A mod is either a regular `.pak` named for its
-ID or a directory under `mods/` containing `mod.json` plus `assets.pak`,
-`game.tmod` or both. The files must be regular files. Here is an example manifest.
+ID or a directory under `mods/` containing `mod.json` and at least one of `assets.pak`,
+`game.tmod` and `records.json`. The files must be regular files. Here is an example manifest.
 
 ```json
 {
@@ -80,7 +84,8 @@ Place that pack beside other mods or name it `assets.pak` in a mod folder.
    after unlisted mods, which retain lexicographic filename order. Missing
    directories are fine. Invalid settings cause the plugin to log a warning
    and run without mods. Move damaged settings aside before restarting.
-2. It selects the first ready mod at each step. Requirements must load first.
+2. Requirements must load first. Optional `load_after` and `load_before` hints
+   influence order among ready mods.
    When either side declares a conflict the first active mod wins. Missing
    requirements, cycles, duplicate IDs, invalid indexes and script errors
    block the affected mods and their dependents. See `manager.Manager.List()`.
@@ -94,8 +99,9 @@ Place that pack beside other mods or name it `assets.pak` in a mod folder.
    and `SetOrder`. Direct callers of `manager.Open` own `Close`. App resources
    belong to the plugin.
 
-Up to 1,024 installed mods, 128 active mods and 1,048,576 combined pack
-entries are supported. JSON files are limited to 64 KiB each.
+Up to 1,024 installed mods can be active, including up to 128 open packs
+and 1,048,576 combined pack entries. A manifest can use 64 KiB. Preferences
+and profiles each have 256 KiB. The record limits are in [Authoring](AUTHORING.md).
 
 ## Expose gameplay rules
 
@@ -136,11 +142,14 @@ outputs with `=`. Values are numeric. Zero is false, comparisons yield 0
 or 1, and `&&` and `||` short-circuit. Expressions support parentheses,
 `+`, `-`, `*`, `/`, `!`, `==`, `!=`, `<`, `<=`, `>` and `>=`. Use `if` and
 `else` to branch. An arithmetic fault discards that handler's writes and
-reports an error while later handlers still run. State belongs to the game.
-Include persistent outputs in the simulation hash.
+reports an error while later handlers still run. The game owns exposed fields.
+Use `Session.Save` for private script variables. Include mutable state in
+the simulation hash with `Session.HashState` or `Journal.HashState`.
 
 The interpreter accepts at most 16 KiB of source, 512 syntax nodes,
-32 nesting levels and 32 fields per event. No imports, calls, loops,
-native libraries, filesystem or network operations are exposed. A nil
+32 nesting levels and 64 slots per event, including up to 16 private
+variables. Each handler may request at most 16 actions. Scripts cannot
+import packages, call arbitrary functions, loop, load native libraries,
+or access files or the network. A nil
 event API disables scripts. If a script fails to compile, its pack also
 stays inactive.

@@ -51,7 +51,10 @@ func (p *Plugin) Init(app *core.App) error {
 	m, err := manager.Open(o)
 	if err != nil {
 		log.Warn("mods: starting without mods", "err", err)
-		m = &manager.Manager{}
+		m, err = manager.Base(o)
+		if err != nil {
+			return err
+		}
 	}
 	p.manager = m
 	app.SetResource(m)
@@ -61,7 +64,7 @@ func (p *Plugin) Init(app *core.App) error {
 		case item.Problem != "":
 			log.Warn("mods: skipping mod", "file", item.File, "problem", item.Problem)
 		default:
-			log.Info("mods: mounted", "id", item.ID, "order", item.Order, "entries", item.Entries, "script", item.Script)
+			log.Info("mods: mounted", "id", item.ID, "order", item.Order, "entries", item.Entries, "script", item.Script, "records", item.Records)
 		}
 	}
 	return nil

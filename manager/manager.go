@@ -16,12 +16,14 @@ import (
 	"sync"
 
 	"github.com/trogonengine/core/contracts/assets"
+	"github.com/trogonengine/mods/records"
 	"github.com/trogonengine/mods/scripting"
 )
 
 const (
-	maxMods = 128
-	maxJSON = 64 << 10
+	maxMods  = 1024
+	maxPacks = 128
+	maxJSON  = 64 << 10
 
 	preferences = "loadout.json"
 )
@@ -43,10 +45,12 @@ const maxPackBytes = 4 << 30
 
 // Options describes the game's mod directory and available gameplay hooks.
 type Options struct {
-	OpenPack      PackOpener    // nil accepts script-only mods
-	Dir           string        // empty selects mods beside the executable
-	API           scripting.API // nil accepts only asset packs
-	MaxEntryBytes int64         // zero selects the standard asset limit
+	Content       *records.Definition // base records and fields the game exposes
+	Actions       scripting.Actions   // explicit, game-defined action requests
+	OpenPack      PackOpener          // nil accepts script-only mods
+	Dir           string              // empty selects mods beside the executable
+	API           scripting.API       // nil accepts only asset packs
+	MaxEntryBytes int64               // zero selects the standard asset limit
 }
 
 // Directory resolves the same directory for the runtime and manager commands.
@@ -70,6 +74,8 @@ type Manifest struct {
 	Description string   `json:"description,omitempty"`
 	Requires    []string `json:"requires,omitempty"`
 	Conflicts   []string `json:"conflicts,omitempty"`
+	After       []string `json:"load_after,omitempty"`
+	Before      []string `json:"load_before,omitempty"`
 }
 
 // Info describes one discovered mod. Order is one-based, or zero for
@@ -82,6 +88,8 @@ type Info struct {
 	Order    int
 	Entries  int
 	Script   bool
+	Content  bool
+	Records  int
 }
 
 type loadout struct {
@@ -91,28 +99,44 @@ type loadout struct {
 
 type candidate struct {
 	Info
-	pack   string
-	script string
+	pack    string
+	script  string
+	content string
 }
 
 type mounted struct {
-	id       string
-	file     *os.File
-	reader   Pack
-	handlers *scripting.Program
+	id                   string
+	file                 *os.File
+	reader               Pack
+	handlers             *scripting.Program
+	manifest             Manifest
+	dataHash, scriptHash [32]byte
 }
 
 // Manager owns the mounted packs and compiled handlers for one launch.
 // Call Close on managers returned by Open after
 // all loaders stop. Read and Emit are safe with separate event values.
 type Manager struct {
-	dir        string
-	loadout    loadout
-	discovered []*candidate
-	active     []mounted
-	closeOnce  sync.Once
-	closeErr   error
+	dir         string
+	loadout     loadout
+	discovered  []*candidate
+	active      []mounted
+	packs       []int
+	actions     bool
+	catalog     *records.Catalog
+	gameHash    [32]byte
+	lockOnce    sync.Once
+	lock        string
+	lockErr     error
+	sessionOnce sync.Once
+	session     *Session
+	closeOnce   sync.Once
+	closeErr    error
 }
+
+// Records exposes the immutable, merged game data for this launch.
+// It returns nil when the host supplies no definition.
+func (m *Manager) Records() *records.Catalog { return m.catalog }
 
 // List returns a snapshot including disabled and rejected mods.
 func (m *Manager) List() []Info {
@@ -121,6 +145,8 @@ func (m *Manager) List() []Info {
 		info := c.Info
 		info.Requires = slices.Clone(info.Requires)
 		info.Conflicts = slices.Clone(info.Conflicts)
+		info.After = slices.Clone(info.After)
+		info.Before = slices.Clone(info.Before)
 		out = append(out, info)
 	}
 	return out
@@ -143,8 +169,8 @@ func (m *Manager) Close() error {
 // Read returns found even for a corrupt winning entry. Never silently
 // substitute lower-priority content when a selected override fails.
 func (m *Manager) Read(g assets.GUID) (data []byte, found bool, err error) {
-	for i := len(m.active) - 1; i >= 0; i-- {
-		a := &m.active[i]
+	for i := len(m.packs) - 1; i >= 0; i-- {
+		a := &m.active[m.packs[i]]
 		if a.reader == nil {
 			continue
 		}
@@ -161,12 +187,36 @@ func (m *Manager) Read(g assets.GUID) (data []byte, found bool, err error) {
 
 // Open loads preferences, resolves dependencies and opens indexes. A missing
 // directory is an empty loadout. Per-mod failures are reported by List.
-func Open(o Options) (*Manager, error) {
+func Open(o Options) (*Manager, error) { return openWith(o, nil) }
+
+// Base constructs the game catalog without inspecting a mod directory.
+// It also lets a game run with its original records after a loadout error.
+func Base(o Options) (*Manager, error) {
+	m := &Manager{actions: len(o.Actions) > 0}
+	var err error
+	if o.Content != nil {
+		m.catalog, err = records.New(*o.Content)
+		if err != nil {
+			return nil, fmt.Errorf("base records: %w", err)
+		}
+	}
+	if m.gameHash, err = gameDigest(o); err != nil {
+		return nil, err
+	}
+
+	return m, nil
+}
+
+func openWith(o Options, override *loadout) (*Manager, error) {
 	dir, err := o.Directory()
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{dir: dir}
+	m, err := Base(o)
+	if err != nil {
+		return nil, err
+	}
+	m.dir = dir
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
@@ -175,7 +225,9 @@ func Open(o Options) (*Manager, error) {
 		return nil, err
 	}
 	defer root.Close()
-	if err = readJSON(root, preferences, &m.loadout); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if override != nil {
+		m.loadout = *override
+	} else if err = readJSON(root, preferences, &m.loadout); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s: %w", preferences, err)
 	}
 	entries, err := fs.ReadDir(root.FS(), ".")
@@ -188,7 +240,7 @@ func Open(o Options) (*Manager, error) {
 		if c == nil {
 			continue
 		}
-		if len(m.discovered) >= 1024 {
+		if len(m.discovered) >= maxMods {
 			return nil, errors.New("more than 1024 installed mods")
 		}
 		m.discovered = append(m.discovered, c)
@@ -241,7 +293,11 @@ func readSmall(root *os.Root, path string, limit int64) ([]byte, error) {
 }
 
 func readJSON(root *os.Root, path string, dst any) error {
-	b, err := readSmall(root, path, maxJSON)
+	limit := int64(maxJSON)
+	if path == preferences || (strings.HasPrefix(path, profilePrefix) && filepath.Base(path) == path) {
+		limit = maxPrefs
+	}
+	b, err := readSmall(root, path, limit)
 	if err != nil {
 		return err
 	}
@@ -287,11 +343,11 @@ func discover(root *os.Root, e fs.DirEntry) *candidate {
 		c.ID = ""
 		return c
 	}
-	if len(c.Requires) > maxMods || len(c.Conflicts) > maxMods {
+	if len(c.Requires)+len(c.Conflicts)+len(c.Before)+len(c.After) > maxMods {
 		c.Problem = "too many dependencies or conflicts"
 		return c
 	}
-	for _, ids := range [][]string{c.Requires, c.Conflicts} {
+	for _, ids := range [][]string{c.Requires, c.Conflicts, c.Before, c.After} {
 		for _, id := range ids {
 			if id == "" || id == c.ID {
 				c.Problem = "empty or self-referencing dependency or conflict"
@@ -302,7 +358,7 @@ func discover(root *os.Root, e fs.DirEntry) *candidate {
 	if c.Name == "" {
 		c.Name = c.ID
 	}
-	for _, file := range []string{"assets.pak", "game.tmod"} {
+	for _, file := range []string{"assets.pak", "game.tmod", "records.json"} {
 		path := filepath.Join(name, file)
 		st, err := root.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -314,13 +370,16 @@ func discover(root *os.Root, e fs.DirEntry) *candidate {
 		}
 		if file == "assets.pak" {
 			c.pack = path
+		} else if file == "records.json" {
+			c.content = path
+			c.Content = true
 		} else {
 			c.script = path
 			c.Script = true
 		}
 	}
-	if c.pack == "" && c.script == "" {
-		c.Problem = "missing assets.pak or game.tmod"
+	if c.pack == "" && c.script == "" && c.content == "" {
+		c.Problem = "missing assets.pak, records.json or game.tmod"
 	}
 	return c
 }
@@ -349,22 +408,5 @@ func (a mounted) verify() error {
 
 // Handles reports whether an active mod subscribes to event.
 func (m *Manager) Handles(event string) bool {
-	for _, a := range m.active {
-		if a.handlers.Handles(event) {
-			return true
-		}
-	}
-	return false
-}
-
-// Emit runs scripts in load order. One handler's numeric fault does not
-// prevent later mods from processing the same event.
-func (m *Manager) Emit(event string, v scripting.Values) error {
-	var errs error
-	for _, a := range m.active {
-		if err := a.handlers.Emit(event, v); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("mod %q: %w", a.id, err))
-		}
-	}
-	return errs
+	return len(m.Session().handlers[event]) > 0
 }

@@ -8,11 +8,12 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/trogonengine/mods/records"
 	"github.com/trogonengine/mods/scripting"
 )
 
 // Install copies a local .pak or mod directory without overwriting installed
-// files. Only the three recognized files are copied. Dependency resolution
+// files. Only recognized files are copied. Dependency resolution
 // runs on the next Open, so packs may be installed in any order.
 func (o Options) Install(path string) error {
 	path, err := filepath.Abs(path)
@@ -40,6 +41,9 @@ func (o Options) Install(path string) error {
 		return err
 	}
 	defer m.Close()
+	if len(m.discovered) >= maxMods {
+		return errors.New("installed mod limit reached")
+	}
 	for _, installed := range m.discovered {
 		if installed.ID == c.ID {
 			return fmt.Errorf("mod %q is already installed", c.ID)
@@ -99,7 +103,10 @@ func (o Options) Install(path string) error {
 	if err = copyFile(c.script, scripting.MaxBytes); err != nil {
 		return err
 	}
-	a, err := c.mount(dst, o, maxEntries)
+	if err = copyFile(c.content, records.MaxBytes); err != nil {
+		return err
+	}
+	a, _, err := m.mount(c, dst, o, maxEntries, true)
 	if err != nil {
 		return err
 	}

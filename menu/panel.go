@@ -194,6 +194,17 @@ func (m *Menu) paint() *image.RGBA {
 				kind += "  +  gameplay script"
 			}
 		}
+		if c.Content {
+			label := "Game data"
+			if c.Records > 0 {
+				label = fmt.Sprintf("%d records", c.Records)
+			}
+			if c.Entries == 0 && !c.Script {
+				kind = label
+			} else {
+				kind = label + "  +  " + kind
+			}
+		}
 		text(f.small, 436, 282, 368, accent, kind)
 	}
 	for _, b := range m.buttons() {

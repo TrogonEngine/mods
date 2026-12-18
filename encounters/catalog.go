@@ -23,9 +23,23 @@ const (
 // share declared enemies, without propagating through chains of alliances.
 func Schema() records.Schema {
 	link := records.Field{Type: records.Refs, Target: "faction", Optional: true}
-	return records.Schema{"faction": {
-		"name": {Type: records.Text}, "allies": link, "enemies": link,
-	}}
+	optional := func(min, max float64) records.Field {
+		return records.Field{Type: records.Number, Min: min, Max: max, Optional: true}
+	}
+	return records.Schema{
+		"effect": {
+			"duration": {Type: records.Number, Min: .05, Max: 3600},
+			"pulse":    optional(-1e6, 1e6), "interval": optional(.05, 3600),
+			"damage": optional(-1e6, 1e6), "armor": optional(-1e6, 1e6), "stun": {Type: records.Flag, Optional: true},
+		},
+		"spell": {
+			"name": {Type: records.Text}, "target": {Type: records.Text}, "cost": optional(0, 1e6),
+			"cooldown": optional(.05, 3600), "range": optional(.05, 1000), "impact": optional(-1e6, 1e6),
+			"effect": {Type: records.Ref, Target: "effect", Optional: true},
+		},
+		"faction": {
+			"name": {Type: records.Text}, "allies": link, "enemies": link,
+		}}
 }
 
 // Fields extends an npc or player kind. Only faction members participate.
@@ -34,6 +48,7 @@ func Fields() records.Kind {
 		return records.Field{Type: records.Number, Min: lo, Max: hi, Optional: true}
 	}
 	return records.Kind{
+		"mana": number(0, 1e6), "regen": number(0, 1e6), "spells": {Type: records.Refs, Target: "spell", Optional: true},
 		"faction": {Type: records.Ref, Target: "faction", Optional: true},
 		"health":  number(1, 1e6), "damage": number(0, 1e6), "armor": number(0, 1e6),
 		"attack_range": number(.05, 1000), "sight": number(.05, 1000), "cooldown": number(.05, 3600),
@@ -82,6 +97,9 @@ func compile(c *records.Catalog) (*Simulation, error) {
 		}
 	}
 	s := &Simulation{index: map[string]int{}, factions: map[string]int{}}
+	if err := s.loadMagic(c); err != nil {
+		return nil, err
+	}
 	if err := s.loadFactions(c.List("faction")); err != nil {
 		return nil, err
 	}
@@ -121,6 +139,9 @@ func compile(c *records.Catalog) (*Simulation, error) {
 			team:   team, damage: num("damage", 10), armor: num("armor", 0),
 			reach2: reach * reach, sight2: sight * sight, interval: num("cooldown", 1),
 		})
+		if err := s.teach(&s.fighters[len(s.fighters)-1], entry); err != nil {
+			return nil, err
+		}
 	}
 	s.steps = make([]intent, len(s.fighters))
 	return s, nil

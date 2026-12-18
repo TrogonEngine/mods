@@ -10,7 +10,15 @@ import (
 )
 
 // Pointers distinguish zero values from absent or null fields on restore.
+type savedEffect struct {
+	Source, Spell string
+	Elapsed       *float64
+}
+
 type savedFighter struct {
+	Mana                    *float64
+	Wait                    []*float64
+	Effects                 []savedEffect
 	ID, Mode                string
 	Target                  *string
 	HP, Cooldown            *float64
@@ -31,7 +39,16 @@ func (s *Simulation) Save() ([]byte, error) {
 	snap := snapshot{Fingerprint: key, Fighters: make([]savedFighter, s.Len())}
 	for i := range s.fighters {
 		f := &s.fighters[i]
+		wait := make([]*float64, len(f.wait))
+		for j := range wait {
+			wait[j] = &f.wait[j]
+		}
+		list := make([]savedEffect, len(f.active))
+		for j, a := range f.active {
+			list[j] = savedEffect{a.source, a.spell, &f.active[j].elapsed}
+		}
 		snap.Fighters[i] = savedFighter{
+			Mana: &f.Mana, Wait: wait, Effects: list,
 			ID: f.ID, Mode: f.Mode, Target: &f.Target, HP: &f.HP, Cooldown: &f.Cooldown,
 			BonusDamage: &f.bonusDamage, BonusArmor: &f.bonusArmor,
 		}
@@ -42,8 +59,8 @@ func (s *Simulation) Save() ([]byte, error) {
 // Restore validates the complete roster and its targets before committing.
 // Maximum health, faction and other fixed attributes always come from data.
 func (s *Simulation) Restore(data []byte) error {
-	if len(data) > 1<<20 {
-		return errors.New("encounters: snapshot exceeds 1 MiB")
+	if len(data) > 8<<20 {
+		return errors.New("encounters: snapshot exceeds 8 MiB")
 	}
 	var snap snapshot
 	if err := json.Unmarshal(data, &snap, json.RejectUnknownMembers(true)); err != nil {
@@ -68,6 +85,28 @@ func (s *Simulation) Restore(data []byte) error {
 		}
 		f.Mode, f.Target, f.HP, f.Cooldown = v.Mode, *v.Target, *v.HP, *v.Cooldown
 		f.bonusDamage, f.bonusArmor = *v.BonusDamage, *v.BonusArmor
+		if v.Mana == nil || *v.Mana < 0 || *v.Mana > f.MaxMana || v.Wait == nil || len(v.Wait) != len(f.spells) || v.Effects == nil || len(v.Effects) > MaxEffects || (f.HP == 0 && len(v.Effects) > 0) {
+			return fmt.Errorf("encounters: invalid magic state for %s", f.ID)
+		}
+		f.Mana = *v.Mana
+		f.wait = make([]float64, len(v.Wait))
+		for j, w := range v.Wait {
+			if w == nil || *w < 0 || *w > f.spells[j].Cooldown {
+				return fmt.Errorf("encounters: invalid cooldown for %s", f.ID)
+			}
+			f.wait[j] = *w
+		}
+		f.active = make([]activeEffect, 0, len(v.Effects))
+		seen := map[string]bool{}
+		for _, a := range v.Effects {
+			sp, _, ok := s.Spell(a.Source, a.Spell)
+			effect := s.effects[sp.Effect]
+			if !ok || effect.ID == "" || seen[effect.ID] || a.Elapsed == nil || *a.Elapsed < 0 || *a.Elapsed >= effect.Duration || !s.allowed(&next[s.index[a.Source]], f, sp) {
+				return fmt.Errorf("encounters: invalid saved effect from %q on %s", a.Spell, f.ID)
+			}
+			seen[effect.ID] = true
+			f.active = append(f.active, activeEffect{effect, a.Source, a.Spell, *a.Elapsed})
+		}
 	}
 	for _, f := range next {
 		switch f.Mode {
@@ -100,6 +139,17 @@ func (s *Simulation) HashState(h *core.StateHasher) {
 		h.String(f.Mode)
 		h.String(f.Target)
 		h.Float64(f.HP)
+		h.Float64(f.Mana)
+		h.Int64(int64(len(f.wait)))
+		for _, w := range f.wait {
+			h.Float64(w)
+		}
+		h.Int64(int64(len(f.active)))
+		for _, a := range f.active {
+			h.String(a.source)
+			h.String(a.spell)
+			h.Float64(a.elapsed)
+		}
 		h.Float64(f.Cooldown)
 		h.Int64(int64(f.bonusDamage))
 		h.Int64(int64(f.bonusArmor))

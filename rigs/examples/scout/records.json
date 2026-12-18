@@ -1,0 +1,14 @@
+{"records":[
+  {"kind":"joint","id":"scout:root","fields":{"x":1}},
+  {"kind":"joint","id":"scout:shoulder","fields":{"parent":"scout:root","y":2}},
+  {"kind":"joint","id":"scout:hand","fields":{"parent":"scout:shoulder","x":1}},
+  {"kind":"rig","id":"scout:bones","fields":{"joints":["scout:root","scout:shoulder","scout:hand"]}},
+  {"kind":"bone_key","id":"scout:rest","fields":{"time":0}},
+  {"kind":"bone_key","id":"scout:up","fields":{"time":1,"roll":90}},
+  {"kind":"bone_key","id":"scout:down","fields":{"time":2}},
+  {"kind":"channel","id":"scout:lift","fields":{"joint":"scout:shoulder","keys":["scout:rest","scout:up","scout:down"]}},
+  {"kind":"motion","id":"scout:wave","fields":{"rig":"scout:bones","loop":true,"channels":["scout:lift"]}},
+  {"kind":"attachment","id":"scout:lamp","fields":{"slot":"hand","joint":"scout:hand","x":0.25,"mesh":"0193a000-0000-7000-8000-000000000001"}},
+  {"kind":"attachment","id":"scout:orb","fields":{"slot":"hand","joint":"scout:hand","mesh":"0193a000-0000-7000-8000-000000000002"}},
+  {"kind":"appearance","id":"scout:trail","fields":{"rig":"scout:bones","mesh":"0193a000-0000-7000-8000-000000000002","attachments":["scout:lamp"],"green":0.8}}
+]}

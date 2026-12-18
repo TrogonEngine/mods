@@ -2,7 +2,6 @@ package encounters
 
 import (
 	"fmt"
-	"math"
 
 	"github.com/trogonengine/mods/manager"
 )
@@ -26,6 +25,7 @@ type Position struct{ X, Y, Z float64 }
 type Status struct {
 	ID, Faction, Target, Mode string
 	HP, MaxHP, Cooldown       float64
+	Mana, MaxMana             float64
 }
 
 // Event is emitted after a simulation step. Actor is the decision maker or
@@ -44,9 +44,12 @@ type Simulation struct {
 	friends, enemies [MaxFactions]uint64
 	fighters         []fighter
 	steps            []intent
+	spells           map[string]Spell
+	effects          map[string]Effect
 }
 
 type fighter struct {
+	magic
 	Status
 	team                                    int
 	damage, armor, reach2, sight2, interval float64
@@ -108,10 +111,14 @@ func (s *Simulation) StepVisible(dt float64, positions map[string]Position, visi
 	// Validate every participating position before touching playthrough state.
 	for i, f := range s.fighters {
 		p, present := positions[f.ID]
-		if present && !(math.Abs(p.X) <= 1e6 && math.Abs(p.Y) <= 1e6 && math.Abs(p.Z) <= 1e6) {
+		if present && !validPosition(p) {
 			return nil, fmt.Errorf("encounters: invalid position for %q", f.ID)
 		}
 		s.steps[i] = intent{p: p, active: present && f.HP > 0}
+	}
+	events := s.advanceMagic(dt)
+	for i, f := range s.fighters {
+		s.steps[i].active = s.steps[i].active && f.HP > 0
 	}
 	for i, f := range s.fighters {
 		if f.HP > 0 {
@@ -119,7 +126,6 @@ func (s *Simulation) StepVisible(dt float64, positions map[string]Position, visi
 		}
 	}
 
-	var events []Event
 	for i := range s.fighters {
 		f, step := &s.fighters[i], &s.steps[i]
 		if f.HP == 0 {
@@ -162,7 +168,7 @@ func (s *Simulation) StepVisible(dt float64, positions map[string]Position, visi
 			continue
 		}
 		attacker, victim := &s.fighters[i], &s.fighters[step.victim]
-		hit := attacker.damage + float64(attacker.bonusDamage) - victim.armor - float64(victim.bonusArmor)
+		hit := attacker.power() - victim.defense()
 		amount := min(victim.HP, max(0, hit))
 		events = append(events, Event{Attack, attacker.ID, victim.ID, amount})
 		if amount > 0 {
@@ -176,7 +182,7 @@ func (s *Simulation) StepVisible(dt float64, positions map[string]Position, visi
 	for i := range s.fighters {
 		f := &s.fighters[i]
 		if fatal := s.steps[i].fatal; fatal.Kind != "" {
-			f.Mode, f.Target, f.Cooldown = Dead, "", 0
+			f.die()
 			events = append(events, fatal)
 		} else if f.Target != "" && s.fighters[s.index[f.Target]].HP == 0 {
 			events = append(events, Event{Lost, f.ID, f.Target, 0})
@@ -193,7 +199,7 @@ func distance2(a, b Position) float64 {
 
 func (s *Simulation) nearest(i int, visible func(from, to string) bool) int {
 	f := &s.fighters[i]
-	if !s.steps[i].active || (f.damage == 0 && f.bonusDamage == 0) {
+	if !s.steps[i].active || f.stunned() || f.power() == 0 {
 		return -1
 	}
 	best, limit := -1, f.sight2

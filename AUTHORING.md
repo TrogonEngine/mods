@@ -229,7 +229,11 @@ can also be integrated independently. Start with these guides.
 
 | Goal | Guide |
 |---|---|
-| Define factions, allies, enemies, health, damage or defense | [Encounters](encounters/README.md) |
+| Build skill trees with prerequisites and ranks | [Skills](skills/README.md) |
+| Set up finite shops with variable prices | [Markets](quests/MARKET.md) |
+| Add a skeleton, appearance or animated attachment | [Rigs](rigs/README.md) |
+| Sign and install a bundle over HTTPS | [Distribution](distribution/README.md) |
+| Define spells, effects, factions, health, damage or defense | [Encounters](encounters/README.md) |
 | Cross floors, work shifts, chase a target or avoid walls | [Navigation and schedules](actors/README.md) |
 | Trade, equip gear, craft, consume items or fail a quest | [Journal](quests/README.md) |
 | Run a delayed or repeating event | [Timers](timers/README.md) |
@@ -242,8 +246,9 @@ A save for these features includes each simulation's state. Verify the
 game build, base world, content and map before resuming. Load all chunks
 into temporary simulations and commit them together. The starter's
 `Game.SaveMods` and `Game.RestoreMods` do this for the journal, combat,
-patrols, timer clocks, animations and script outputs. The game owns player
-position, input, world state and the fixed-step clock.
+patrols, progression, shops, spell effects, animation and the mod clock.
+The starter's optional `-save FILE` also persists player position and beacon
+state. Choose a different file for each game build and loadout.
 
 ## Resolve a conflict and share the result
 

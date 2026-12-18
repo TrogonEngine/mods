@@ -9,11 +9,14 @@ Build a mod manager into a game or run gameplay handlers in a headless simulatio
 | [records](records) | Typed content, stable IDs, field-level patches and contributor history |
 | [placements](placements) | Cell streaming, model references and object transforms |
 | [actors](actors) | Multi-floor patrols, shifts, pursuit, collision grids and checkpoints |
-| [encounters](encounters) | Factions, allies, autonomous combat and healing |
+| [encounters](encounters) | Factions, combat, spells and timed status effects |
+| [skills](skills) | Experience, perk prerequisites and ranks |
+| [rigs](rigs) | Joint animation, skinning palettes and appearance presets |
+| [distribution](distribution) | Optional signed releases and explicit HTTPS downloads |
 | [poses](poses) | Keyframes for placed scenery |
 | [timers](timers) | Delayed and repeating events |
 | [extensions](extensions) | Game-owned schema, event and action registration |
-| [quests](quests) | Branching conversations, quests, trading, crafting and equipment |
+| [quests](quests) | Branching conversations, quests, dynamic merchant prices, crafting and equipment |
 | [runtime](runtime) | Trogon plugin lifecycle and manager resource |
 | [manager](manager) | Discovery, ordering, asset lookup, profiles, save state, conflict reporting and CLI |
 | [scripting](scripting) | Gameplay handlers, local variables, numeric helpers and game-defined actions |
@@ -27,6 +30,12 @@ GOWORK=off go vet ./...
 ```
 
 ## Choose how to host mods
+
+The local runtime loads the manager, records and scripting packages.
+A game chooses which gameplay packages and record kinds to expose.
+The generated game demonstrates an RPG. A different game can use only
+asset overrides, or supply its own record schema and script actions.
+Signing and downloads require an explicit import of [distribution](distribution).
 
 Import packages under `github.com/trogonengine/mods`. The examples alias
 `runtime` as `modruntime` to distinguish it from Go’s runtime. Use the

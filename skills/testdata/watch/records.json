@@ -1,0 +1,12 @@
+{
+  "records":[
+    {"kind":"skill","id":"watch:blade","fields":{"name":"Swordsmanship","xp_per_level":10,"max_level":6}},
+    {"kind":"skill","id":"watch:guard","fields":{"name":"Guard training","xp_per_level":20,"max_level":4}},
+    {"kind":"perk","id":"watch:counter","fields":{
+      "name":"Counterattack","skill":"watch:blade","level":3,"cost":2,
+      "requires":["watch:strike","watch:brace"],"damage":4,"armor":1
+    }},
+    {"kind":"perk","id":"watch:strike","fields":{"name":"Precise strike","skill":"watch:blade","ranks":2,"damage":3}},
+    {"kind":"perk","id":"watch:brace","fields":{"name":"Brace","skill":"watch:guard","armor":2}}
+  ]
+}

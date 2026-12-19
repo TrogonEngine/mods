@@ -259,7 +259,11 @@ func (c *Catalog) apply(owner string, requires []string, changes []Record, insta
 			if (!exists && !partial) || (known && declared.Kind != r.Kind) {
 				return nil, fmt.Errorf("%s: expected %s parent, got %q", r.ID, r.Kind, r.Extends)
 			}
-			if exists {
+			// Install sees the current final catalog, not this mod’s eventual predecessors.
+			// Validate the declaration and explicit edits here. Resolve inherited fields at load.
+			if installing {
+				partial = true
+			} else if exists {
 				budget := min(MaxBytes-(next.bytes-c.bytes), maxTotalBytes-next.bytes)
 				charge, err := r.inherit(parent, budget)
 				if err != nil {

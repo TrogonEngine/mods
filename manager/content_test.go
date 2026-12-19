@@ -63,6 +63,41 @@ func TestStackAndProfiles(t *testing.T) {
 	}
 }
 
+func TestSaveProfileVerifiesPayloadBeforeOverwrite(t *testing.T) {
+	o := options(t)
+	dir := filepath.Join(o.Dir, "one")
+	folder(t, dir, `{"id":"one"}`, "")
+	path := filepath.Join(dir, "assets.pak")
+	pack(t, path, "good")
+	if err := o.SaveProfile("normal"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, []byte("damaged payload"))
+	if err := o.SaveProfile("normal"); err == nil {
+		t.Fatal("replaced profile with unusable payload")
+	}
+	pack(t, path, "good")
+	if err := o.UseProfile("normal"); err != nil {
+		t.Fatalf("original profile lost: %v", err)
+	}
+}
+
+func TestRestoreReportsFirstMissingVariable(t *testing.T) {
+	o := options(t)
+	folder(t, filepath.Join(o.Dir, "one"), `{"id":"one"}`, "var zed = 1\nvar alpha = 2\nfunc tick(){}")
+	s := open(t, o).NewSession()
+	data, err := s.Save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := []byte(strings.NewReplacer(`"alpha"`, `"a"`, `"zed"`, `"z"`).Replace(string(data)))
+	for range 32 {
+		if err := s.Restore(bad); err == nil || !strings.Contains(err.Error(), `missing variable "alpha"`) {
+			t.Fatalf("unstable restore error: %v", err)
+		}
+	}
+}
+
 func TestPrivateStateAndActions(t *testing.T) {
 	o := options(t)
 	for _, id := range []string{"a", "b"} {

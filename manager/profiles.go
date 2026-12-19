@@ -62,7 +62,7 @@ func (o Options) SaveProfile(name string) error {
 		return err
 	}
 	defer m.Close()
-	if err = m.ready(); err != nil {
+	if err = m.Verify(); err != nil {
 		return err
 	}
 	digest, err := m.Fingerprint()

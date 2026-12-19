@@ -192,7 +192,7 @@ func (s *Session) Restore(data []byte) error {
 			return fmt.Errorf("%s: invalid saved variable count", id)
 		}
 		next[id] = make(scripting.Values, len(values))
-		for key := range s.vars[id] {
+		for _, key := range slices.Sorted(maps.Keys(s.vars[id])) {
 			if values[key] == nil {
 				return fmt.Errorf("%s: missing variable %q", id, key)
 			}

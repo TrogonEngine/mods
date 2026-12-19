@@ -84,6 +84,14 @@ func TestExtendsValidatesInheritedReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := []byte(`{"records":[{"kind":"quest","id":"smith:build","extends":"forge:build","fields":{"needs":{"add":["forge:helm"]}}}]}`)
+	// During installation, the currently loaded ore patch may come after
+	// smith in the new order. Resolve inherited fields only at activation.
+	if _, _, err := next.Apply("smith", []string{"forge"}, child, true); err != nil {
+		t.Fatalf("install used a later patch: %v", err)
+	}
+	if _, _, err := c.Apply("smith", []string{"forge"}, child, false); err != nil {
+		t.Fatalf("load before ore: %v", err)
+	}
 	if _, _, err := next.Apply("smith", []string{"forge"}, child, false); err == nil {
 		t.Fatal("copied a reference to an undeclared mod")
 	}

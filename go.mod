@@ -5,8 +5,8 @@ go 1.27.0
 toolchain go1.27.1
 
 require (
-	github.com/trogonengine/core v0.1.0-alpha.4.0.20261216130042-df2b09c5d6de
-	github.com/trogonengine/navigation v0.1.0-alpha.3.0.20261218140422-0bdbe2a664c3
+	github.com/trogonengine/core v0.1.0
+	github.com/trogonengine/navigation v0.1.0
 	golang.org/x/image v0.45.0
 )
 

@@ -16,7 +16,7 @@ concurrency:
 jobs:
   module:
     if: github.event.repository.visibility == 'public'
-    uses: TrogonEngine/trogon/.github/workflows/module.yml@f27f5c7a7d9164b7823cfd1db53117ecc5a55b9e
+    uses: TrogonEngine/trogon/.github/workflows/module.yml@5b3a863546d04f9d3e35063bbb579d425381f6d9
 
   version:
     runs-on: ubuntu-24.04
@@ -25,10 +25,46 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: TrogonEngine/trogon/.github/actions/version@f27f5c7a7d9164b7823cfd1db53117ecc5a55b9e
+      - uses: TrogonEngine/trogon/.github/actions/version@5b3a863546d04f9d3e35063bbb579d425381f6d9
       - name: Check the independent module boundary
         run: |
           if grep -Eq 'github.com/trogonengine/(trogon|waterworks)([[:space:]/]|$)' go.mod; then
             echo "Plugins must remain independent of the SDK and example."
             exit 1
           fi
+
+  release:
+    outputs:
+      head: ${{ steps.release.outputs.head }}
+    needs: [module, version]
+    if: github.repository == 'TrogonEngine/mods' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: release
+        uses: TrogonEngine/trogon/.github/actions/release@5b3a863546d04f9d3e35063bbb579d425381f6d9
+        with:
+          token: ${{ github.token }}
+
+  # Never check out generated PR code with Actions write access.
+  generated-checks:
+    needs: release
+    if: github.ref == 'refs/heads/main' && needs.release.outputs.head != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - uses: TrogonEngine/trogon/.github/actions/bot-ci@5b3a863546d04f9d3e35063bbb579d425381f6d9
+        with:
+          head: ${{ needs.release.outputs.head }}
+          branch: release/next

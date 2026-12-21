@@ -1,0 +1,34 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  module:
+    if: github.event.repository.visibility == 'public'
+    uses: TrogonEngine/trogon/.github/workflows/module.yml@f27f5c7a7d9164b7823cfd1db53117ecc5a55b9e
+
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: TrogonEngine/trogon/.github/actions/version@f27f5c7a7d9164b7823cfd1db53117ecc5a55b9e
+      - name: Check the independent module boundary
+        run: |
+          if grep -Eq 'github.com/trogonengine/(trogon|waterworks)([[:space:]/]|$)' go.mod; then
+            echo "Plugins must remain independent of the SDK and example."
+            exit 1
+          fi

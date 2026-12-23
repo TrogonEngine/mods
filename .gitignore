@@ -1,3 +1,45 @@
+# Engine state: bake cache, journals, sessions and reports
+.engine/
 *.tmp.*
 
-.engine/
+# Go build, test and profile output
+*.exe
+*.exe~
+*.test
+*.out
+*.prof
+*.pprof
+*.coverprofile
+/coverage.txt
+/coverage.html
+__debug_bin*
+
+# Local workspace: the shared go.work lives beside the repositories
+/go.work
+/go.work.sum
+
+# Packages and scratch output
+/dist/
+/tmp/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local settings and editors
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
